@@ -1,4 +1,6 @@
 import path from 'path'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
@@ -13,6 +15,13 @@ import { defaultStyle, defaultLayout } from './defaults.mjs'
 //  暫行: 以 wsemi 公開之判斷函數逐鍵宣告; wsemi 之公開 opt 解析函數上線後改用之(R-GC-ARG-05, 待辦)
 //  必給鍵無效 → 回 E_ARG 之錯誤(由入口 reject); 選填鍵無效 → 視為未給、改用預設(K3), opt.debug 時警告(不含值, K9)
 //  全部檢測先於任何副作用(V17); 不改寫呼叫端之物件(V9); 每鍵只讀一次, 讀取拋錯即無效(V11); 未宣告之鍵忽略(V7)
+//  K3 之例外(dspec §11〈寫入或刪除目標之路徑 opt 比照〉): 決定輸出寫入位置之 conf.dirPng 給了而無效即拒(E_ARG), 不改用預設
+//讀鍵(R-GC-ARG-05; dspec §4 V4 丙; 第 795 項): conf 與 opt 之各一般物件一律經 wsemi getOptReader 讀取(同一入口之兩個設定物件讀法一致, 原則 4):
+//  只讀自有屬性(不讀繼承之鍵; Proxy 只觸發 getOwnPropertyDescriptor 陷阱, 存取器以該物件為 this 呼叫一次), 每鍵只取一次(同一物件於一次解析內共用一份讀取結果, 被多處引用亦然);
+//  只用其 opt、status、read 與 strict: 種類檢測、K4 之轉換與 opt.debug 之警告(經 opt.funLog('warn', { msg }), 每次呼叫各一則, R-GC-ARG-03)由本模組為之;
+//  不用其寬鬆讀取 rd()、rd.int()(其警告以 funLog(msg, { fn, reason, key }) 送出, 與本套件 funLog 之簽章不同, 且每個行程去重)
+//  getOptReader 建立時另讀該物件之 debug(恰為 true 時再讀 funLog): conf 內各物件之此二鍵未宣告, 讀得之值不使用
+let TAG = 'w-guidechart'
 
 
 let NG = { ok: false }
@@ -43,8 +52,8 @@ let run = (k, v) => {
     }
 }
 
-//讀鍵一次(存取器拋錯即無效)
-let rd = (o, k) => {
+//陣列(views、regions、union、at、mousePark、crop、names; 非一般物件)之長度與元素: 以索引讀一次(讀取拋錯即無效)
+let rdIdx = (o, k) => {
     try {
         return { ok: true, v: o[k] }
     }
@@ -66,7 +75,18 @@ let kBol = mk('a boolean', (v) => (typeof v === 'boolean' && isbol(v) ? ok(v) : 
 let kNum = (desc, o) => mk(desc, (v) => ((typeof v === 'number' || typeof v === 'string') && isenum(v, o) ? ok(toNum(v)) : NG))
 let kInt = (desc, o) => mk(desc, (v) => ((typeof v === 'number' || typeof v === 'string') && iseint(v, o) ? ok(toNum(v)) : NG))
 let kEnum = (list) => mk(`one of ${list.map((s) => `'${s}'`).join(', ')}`, (v) => (typeof v === 'string' && list.includes(v) ? ok(v) : NG))
-let kPath = mk('a non-empty path string without NUL', (v) => (typeof v === 'string' && isestr(v) && !v.includes('\0') && v.length <= 4096 ? ok(v) : NG))
+//S4 路徑(conf.dirWork、conf.dirPng): 單一實作為 wsemi chkPath(非空字串、不含 NUL; 有效回空字串, 無效回 'invalid <名稱>: must …', 不含輸入值), 另限至多 4096 字元;
+//  無效時之訊息即 chkPath 之二分(must be a non-empty string／must not contain a NUL character)與本模組之長度上限(must be at most 4096 characters), 經 k.msg 取代通用之 `must be <desc>`
+let PATH_MAX = 4096
+let pathMsg = (v, p) => {
+    let m = chkPath(v, p)
+    if (m !== '') {
+        return m
+    }
+    return v.length > PATH_MAX ? `invalid ${p}: must be at most ${PATH_MAX} characters` : ''
+}
+let kPath = mk('a non-empty string without NUL, at most 4096 characters', (v) => (pathMsg(v, 'path') === '' ? ok(v) : NG))
+kPath.msg = pathMsg
 //S4 安全檔名: 英數開頭, 只含英數與 . _ -, 至多 100 字元, 不以 . 結尾, 非 Windows 保留名(含帶副檔名者), 不以 .layout 結尾(與排版結果檔 <名稱>.layout.json 相撞)
 let RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
 let kName = mk('a safe file name (letters, digits, . _ -; not reserved)', (v) => (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(v) && !v.endsWith('.') && !RESERVED.test(v) && !/\.layout$/i.test(v) ? ok(v) : NG))
@@ -165,13 +185,31 @@ function parseConf(conf, opt) {
         }
     }
     let argErr = (p, desc) => mkErr('E_ARG', `invalid ${p}: must be ${desc}`)
+    //種類 k 之無效訊息: 有 k.msg(如 kPath 經 chkPath)者以之(v 為給定之值, 未給或讀取拋錯為 undefined; 訊息不含值), 否則為 `must be <desc>`
+    let kErr = (k, p, v) => (k.msg ? mkErr('E_ARG', k.msg(v, p)) : argErr(p, k.desc))
+
+    //各一般物件之讀取器(wsemi getOptReader; 每個物件於本次解析只建一個, 故每鍵只取一次)
+    let readers = new Map()
+    let R = (o) => {
+        let r = readers.get(o)
+        if (r === undefined) {
+            r = getOptReader(TAG, o)
+            readers.set(o, r)
+        }
+        return r
+    }
+    //讀一般物件之一鍵: { ok, v }; 只讀自有屬性, 讀取拋錯(取描述子或 getter 拋錯)即 ok 為 false(V11)
+    let rdk = (o, key) => {
+        let r = R(o)
+        return { ok: r.status(key) !== 'unreadable', v: r.read(key) }
+    }
 
     //選填鍵: 未給(undefined、null)取預設; 給了而非該種類者改用預設並警告
     let opt1 = (o, key, k, def, p) => {
         if (!o) {
             return def
         }
-        let r = rd(o, key)
+        let r = rdk(o, key)
         if (!r.ok) {
             warn(p, k)
             return def
@@ -186,21 +224,45 @@ function parseConf(conf, opt) {
         }
         return c.v
     }
+    //K3 之例外(決定輸出寫入位置、寫入或執行範圍者; dspec §4 V4、§11〈寫入或刪除目標之路徑 opt 比照〉): 經 getOptReader 之 rd.strict 讀;
+    //  未給(undefined、null)取預設, 給了而無效或讀取拋錯即拒(E_ARG, 固定詞彙之訊息、不回顯值; 先於任何副作用, V17);
+    //  o 非一般物件(陣列、函數、原始值、類別實例、已撤銷之 Proxy 等; undefined、null 為未給)時拒 `invalid <po>: must be a readable object`(po 為 o 之名稱)
+    let strict = (o, key, k, def, p, po) => {
+        let c = null
+        let seen = null
+        let chk = (v) => {
+            seen = { v }
+            c = run(k, v)
+            return c.ok
+        }
+        let v = def
+        try {
+            v = R(o).strict(key, def, chk, k.desc)
+        }
+        catch (err) {
+            let st = R(o).opt
+            if (st === 'invalid' || st === 'unreadable') {
+                throw argErr(po, 'a readable object')
+            }
+            throw kErr(k, p, seen ? seen.v : undefined)
+        }
+        return c ? c.v : v
+    }
     //必給鍵: 無效即拋
     let req = (o, key, k, p) => {
-        let r = rd(o, key)
+        let r = rdk(o, key)
         if (!r.ok || r.v === undefined || r.v === null) {
-            throw argErr(p, k.desc)
+            throw kErr(k, p, undefined)
         }
         let c = run(k, r.v)
         if (!c.ok) {
-            throw argErr(p, k.desc)
+            throw kErr(k, p, r.v)
         }
         return c.v
     }
     //選填之子物件: 未給回 null; 非一般物件視為未給並警告
     let sub = (o, key, p) => {
-        let r = rd(o, key)
+        let r = rdk(o, key)
         if (!r.ok) {
             warn(p, kObj)
             return null
@@ -216,13 +278,13 @@ function parseConf(conf, opt) {
     }
     //陣列: 讀長度與各元素各一次
     let arrOf = (v) => {
-        let n = rd(v, 'length')
+        let n = rdIdx(v, 'length')
         if (!n.ok || !Number.isSafeInteger(n.v) || n.v < 0 || n.v > 100000) {
             return null
         }
         let out = []
         for (let i = 0; i < n.v; i++) {
-            let r = rd(v, i)
+            let r = rdIdx(v, i)
             if (!r.ok) {
                 return null
             }
@@ -240,7 +302,7 @@ function parseConf(conf, opt) {
             st[key] = opt1(src, key, STYLE[key], base[key], `${p}.${key}`)
         }
         //shadow: null 為不加; 物件逐鍵與繼承之陰影(無則預設)合併
-        let r = rd(src, 'shadow')
+        let r = rdk(src, 'shadow')
         if (!r.ok) {
             warn(`${p}.shadow`, kNullOr(kObj))
         }
@@ -283,7 +345,7 @@ function parseConf(conf, opt) {
             throw argErr(p, 'a find object nested at most 8 levels without cycles')
         }
         let g = (key) => {
-            let r = rd(f, key)
+            let r = rdk(f, key)
             if (!r.ok) {
                 throw argErr(`${p}.${key}`, 'a readable value')
             }
@@ -335,41 +397,34 @@ function parseConf(conf, opt) {
 
     let o = { capture: false, debug: false, names: null, funLog: null, onTrace: null }
     try {
-        //opt(先取 debug)
-        if (opt !== undefined && opt !== null && isPlainObj(opt)) {
-            debug = opt1(opt, 'debug', kBol, false, 'opt.debug')
-            o.debug = debug
-            o.funLog = opt1(opt, 'funLog', kFun, null, 'opt.funLog')
-            o.onTrace = opt1(opt, 'onTrace', kFun, null, 'opt.onTrace')
-            o.capture = opt1(opt, 'capture', kBol, false, 'opt.capture')
-            let r = rd(opt, 'names')
-            let kNames = mk('an array of non-empty strings', () => NG)
-            if (!r.ok) {
-                warn('opt.names', kNames)
-            }
-            else if (r.v !== undefined && r.v !== null) {
-                let a = isArray(r.v) ? arrOf(r.v) : null
-                if (!a || a.some((s) => !kStr(s).ok)) {
-                    warn('opt.names', kNames)
-                }
-                else {
-                    o.names = a
-                }
-            }
-        }
+        //opt(先取 debug): 其本身之判定(V4)由 getOptReader 為之; 一般之鍵於 opt 非一般物件(或判型拋錯)時一律視為未給(K3),
+        //  但 opt.names 為 K3 之例外之鍵(以 rd.strict 讀), 故 opt 給了而非一般物件(陣列、函數、原始值、類別實例等; undefined、null 為未給)即拒 `invalid opt: must be a readable object`
+        debug = opt1(opt, 'debug', kBol, false, 'opt.debug')
+        o.debug = debug
+        o.funLog = opt1(opt, 'funLog', kFun, null, 'opt.funLog')
+        o.onTrace = opt1(opt, 'onTrace', kFun, null, 'opt.onTrace')
+        //opt.capture 維持 K3: 無效時改用預設 false(只繪製, 不開頁、不寫截圖與資料檔), 不擴大寫入或執行範圍
+        o.capture = opt1(opt, 'capture', kBol, false, 'opt.capture')
+        //opt.names 為 K3 之例外(決定處理哪些圖, 即寫入與執行範圍): 無效時若改用預設(全部圖)會對未被選取之圖開頁、執行其 open 並覆寫其輸出
+        //  → 給了而無效(非陣列、含非字串或空字串之元素、讀取拋錯)即拒; 檢測之陣列為快照(各元素只讀一次), 其後只用該快照
+        let kNames = mk('an array of non-empty strings', (v) => {
+            let a = isArray(v) ? arrOf(v) : null
+            return a && a.every((s) => kStr(s).ok) ? ok(a) : NG
+        })
+        o.names = strict(opt, 'names', kNames, null, 'opt.names', 'opt')
 
         //conf
         if (!isPlainObj(conf)) {
             throw argErr('conf', kObj.desc)
         }
         let dirWork = path.resolve(req(conf, 'dirWork', kPath, 'conf.dirWork'))
-        let dp = opt1(conf, 'dirPng', kPath, null, 'conf.dirPng')
+        let dp = strict(conf, 'dirPng', kPath, null, 'conf.dirPng') //寫入目標: 給了而無效即拒(K3 之例外)
         let dirPng = dp === null ? path.join(dirWork, 'png') : path.resolve(dp)
         let envSrc = req(conf, 'env', kObj, 'conf.env')
         let env = {
             launchBrowser: req(envSrc, 'launchBrowser', kFun, 'conf.env.launchBrowser'),
             openPage: opt1(envSrc, 'openPage', kFun, null, 'conf.env.openPage'),
-            helpers: rd(envSrc, 'helpers').v, //X: 不檢, 原樣交給 open(V8)
+            helpers: rdk(envSrc, 'helpers').v, //X: 不檢, 原樣交給 open(V8)
             afterCapture: opt1(envSrc, 'afterCapture', kFun, null, 'conf.env.afterCapture'),
         }
         let stG = parseStyle(sub(conf, 'style', 'conf.style'), defaultStyle, 'conf.style')
@@ -389,7 +444,7 @@ function parseConf(conf, opt) {
             settleMs: opt1(capSrc, 'settleMs', kNum('a positive timer value in milliseconds', { use: 'timer', gt: 0 }), 5000, 'conf.capture.settleMs'),
         }
 
-        let vsRaw = rd(conf, 'views')
+        let vsRaw = rdk(conf, 'views')
         let vs = vsRaw.ok && isArray(vsRaw.v) ? arrOf(vsRaw.v) : null
         if (!vs || vs.length === 0) {
             throw argErr('conf.views', 'a non-empty array of plain objects')
@@ -407,7 +462,7 @@ function parseConf(conf, opt) {
             }
             seen.add(lower)
             let open = req(v, 'open', kFun, `${pv}.open`)
-            let rr = rd(v, 'regions')
+            let rr = rdk(v, 'regions')
             let rs = rr.ok && isArray(rr.v) ? arrOf(rr.v) : null
             if (!rs) {
                 throw argErr(`${pv}.regions`, 'an array of plain objects')
@@ -430,7 +485,7 @@ function parseConf(conf, opt) {
                     throw argErr(pr, kObj.desc)
                 }
                 let label = req(r, 'label', kLabel, `${pr}.label`)
-                let fr = rd(r, 'find')
+                let fr = rdk(r, 'find')
                 if (!fr.ok) {
                     throw argErr(`${pr}.find`, 'a readable value')
                 }
@@ -447,8 +502,8 @@ function parseConf(conf, opt) {
                 let an = sub(r, 'anchor', `${pr}.anchor`)
                 if (an) {
                     let kAn = mk('{ edge: one of top, bottom, left, right; at: a number from 0 to 1 }', () => NG)
-                    let e = rd(an, 'edge')
-                    let a = rd(an, 'at')
+                    let e = rdk(an, 'edge')
+                    let a = rdk(an, 'at')
                     let ce = e.ok ? kSide(e.v) : NG
                     let ca = a.ok ? kRatio(a.v) : NG
                     if (ce.ok && ca.ok) {

@@ -82,11 +82,14 @@ if (res.some((r) => r.issues.length > 0)) {
 - `layout`(全域 → 各圖):`ext`、`spread`、`edge`、`minGap`、`join`、`gapTop`、`gapBot`、`tierGap`、`sideEdges`、`maxSlope`、`rayM`、`crossPen`、`penRight`、`penLeft`、`nearM`、`nearPen`、`movePen`、`orderPen`、`framePen`、`sideGap`、`lineGap`、`pad`、`base`、`margin`、`canvasW`;預設見 `WGuidechart.defaultLayout`。
 - 功能區之覆寫:`side`(`top`、`bottom`、`left`、`right`)、`ax`(0～1)、`anchor: { edge, at }`、`tier`(0～3)、`x`、`dx`、`join`(`l`、`r`、`auto`)。
 - `capture`:`mousePark`(預設 `[1000, 4]`,`null` 為不停放)、`settle`(`'stable'` 預設:字型就緒、雙 rAF 後連續兩次截圖相同才取景;`'fonts'`:只等字型就緒與雙 rAF,供持續動畫之頁面)、`settleMs`(穩定等待之上限,預設 5000;逾時 reject `E_SETTLE`)。
-- `opt`:`capture`、`names`(只處理之圖名)、`debug`(警告被改用預設之鍵)、`funLog(label, info)`(進度 `capture`、`render` 與警告 `warn`;預設不輸出)、`onTrace(e)`(觀察回調,事件見下)。
+- `opt`:`capture`、`names`(只處理之圖名;未給＝全部、`[]`＝零張、無效＝拒)、`debug`(警告被改用預設之鍵)、`funLog(label, info)`(進度 `capture`、`render` 與警告 `warn`;預設不輸出)、`onTrace(e)`(觀察回調,事件見下)。
 
 ## 輸入之檢測
 - 全部輸入先檢完才建資料夾與起瀏覽器;必給鍵(`dirWork`、`env.launchBrowser`、`views[].name`、`open`、`regions`、`label`、`find`)無效即 reject `E_ARG`,訊息只帶路徑索引,不回顯值。
-- 選填鍵(`style`、`layout`、`capture`、功能區之覆寫、`opt` 各鍵)無效時視為未給、改用預設;`opt.debug` 為 true 時經 `funLog('warn', { msg })` 或 `console.warn` 警告(不含值)。數字類收數字字串並轉為數值後使用。
+- 選填鍵(`style`、`layout`、`capture`、功能區之覆寫、`opt` 各鍵除 `names`)無效時視為未給、改用預設;`opt.debug` 為 true 時經 `funLog('warn', { msg })` 或 `console.warn` 警告(不含值)。數字類收數字字串並轉為數值後使用。`opt.capture` 無效時改用預設 `false`(只繪製,不開頁、不寫截圖與資料檔,不擴大寫入或執行範圍)。
+- 例外(給了而無效即 reject `E_ARG`,先於建資料夾、開頁與寫檔;未給即 `undefined`、`null` 取預設):①`conf.dirPng` 決定 png 之寫入位置,預設 `<dirWork>/png`;②`opt.names` 決定處理哪些圖(寫入與執行範圍),預設全部圖——無效時若改處理全部圖,會對未被選取之圖開頁、執行其 `open` 並覆寫其輸出;③`opt` 本身:含 `opt.names` 此例外之鍵,故給了而非一般物件(陣列、函數、數字、字串、`0`、空字串、`false`、類別實例等)即 reject `invalid opt: must be a readable object`。`opt.names` 須為元素皆非空字串之陣列,三態有別:**未給(`undefined`、`null`)＝全部圖;空陣列 `[]` ＝零張圖**(依字面「沒有要處理的圖」:不起瀏覽器、不開頁、不執行任何圖之 `open`、不建資料夾、不寫任何檔,回傳 `[]`,取景與只繪製皆然;`conf` 仍先檢測);**無效＝拒**。
+- 路徑(`dirWork`、`dirPng`)以 wsemi `chkPath` 判定(非空字串、不含 NUL),另限至多 4096 字元;無效時之訊息為其二分(`must be a non-empty string`、`must not contain a NUL character`)與本套件之長度上限(`must be at most 4096 characters`)。
+- `conf` 與 `opt` 內之物件一律經 wsemi `getOptReader` 讀取:只讀**自有屬性**(繼承自原型之鍵視為未給;Proxy 只觸發 `getOwnPropertyDescriptor` 陷阱),每鍵只取一次(同一物件被多處引用亦然)。
 - 物件類之輸入(`conf`、`env`、`style`、`shadow`、`layout`、`capture`、`views[]`、`regions[]`、`find`、`anchor`、`opt`,以及 `find.arg` 內之物件)須為一般物件:原型為 `Object.prototype` 或 `null`(含他 realm 之原生 Object 原型),以 wsemi `isPlainObj` 判定,不讀 `Symbol.toStringTag`;陣列、Date、Map、類別實例、函數皆不是一般物件。
 - 顏色只收 `#rgb`、`#rrggbb` 與英文色名;字型名稱不得含引號與 `<>&;\`;標籤與字型只收 XML 容許且非控制字元之碼點(C0／C1 控制字元、U+FFFE／U+FFFF、孤立代理字元皆拒)。
 - `find.arg` 只收可傳入頁面之值:原始值(含 NaN、±Infinity、-0、BigInt)、陣列、一般物件、Date;含存取器、循環參照、函數或其他物件者視為未給。套件以其快照傳入頁面,並以帶型別之快照核對 find 是否已變更(檢測時不呼叫其 `toJSON` 或 getter)。
@@ -107,6 +110,18 @@ if (res.some((r) => r.issues.length > 0)) {
 
 ## 信任邊界
 `conf` 是程式碼。`env.launchBrowser`、`env.openPage`、`views[].open`、`env.afterCapture` 以使用端之權限於 Node 執行;`find.fn` 於被截圖之頁面內執行(經 Playwright 之 `page.evaluate` 序列化,須自足,參數經 `find.arg` 傳入,不可引用外部變數)。套件不從資料檔或網路取得任何會被執行之內容,不動態執行字串;讀回之資料檔先驗其格式,截圖路徑由圖名推得。
+
+## Breaking changes
+只列無效或非常態輸入之處置改變;有效輸入(一般物件之自有資料屬性)之行為與輸出不變。
+- **conf.dirPng 給了而無效即拒**:非字串、空字串、含 NUL、超過 4096 字元或讀取拋錯者,由「改用預設 `<dirWork>/png`(`opt.debug` 時警告)」改為 reject `E_ARG`(訊息見下條),先於建資料夾與起瀏覽器;`null` 仍為未給。
+- **opt.names 給了而無效即拒**:非陣列、含非字串或空字串之元素、有空洞、讀取拋錯者,由「改用預設(處理全部圖並覆寫其輸出,`opt.debug` 時警告)」改為 reject `E_ARG` `invalid opt.names: must be an array of non-empty strings`;`undefined`、`null` 仍為未給(全部圖)。`opt.capture` 維持:無效時改用預設 `false`(只繪製)。
+- **opt.names 為空陣列 `[]` 改為處理零張圖**:由「處理全部圖(對全部圖開頁、執行其 `open` 並覆寫其輸出)」改為「沒有要處理的圖」——不起瀏覽器(`env.launchBrowser` 不被呼叫)、不開頁、不執行任何圖之 `open`、不建資料夾、不寫任何檔,resolve `[]`(與非空 `names` 之回傳同為陣列)。理由:以過濾結果作 `names` 而結果為空時,舊制會靜默擴大寫入範圍。要處理全部圖請不給 `names`(或給 `null`)。
+- **opt 本身給了而非一般物件即拒**:陣列、函數、數字、字串、`0`、空字串、`false`、類別實例、已撤銷之 Proxy 等,由「視為 `{}`」改為 reject `E_ARG` `invalid opt: must be a readable object`(`undefined`、`null` 仍為未給)。
+- **路徑之訊息**:`conf.dirWork`(必給)與 `conf.dirPng` 無效時之訊息,由 `must be a non-empty path string without NUL` 改為 wsemi `chkPath` 之二分:`invalid conf.dirWork: must be a non-empty string`(非字串、空字串、未給、讀取拋錯)、`invalid conf.dirWork: must not contain a NUL character`(含 NUL),另 `must be at most 4096 characters`(超過 4096 字元)。判定之有效範圍不變。
+- **只讀自有屬性**:`conf`、`opt` 及其內之物件(`env`、`style`、`shadow`、`layout`、`capture`、`views[]`、`regions[]`、`find`、`anchor`)繼承自原型之鍵不再讀取(例:原型上之 `capture: true` 不再使 `opt.capture` 為 true;`dirWork` 只在原型上者為未給而 `E_ARG`)。
+- **Proxy 之讀法**:以 `getOwnPropertyDescriptor` 取值,不經 `get` 陷阱;只以 `get` 陷阱提供而目標無該自有屬性之鍵不再讀到(視為未給),`get` 陷阱拋錯之 Proxy 不再使各鍵無效,`getOwnPropertyDescriptor` 陷阱拋錯者該鍵為讀取拋錯(必給鍵 `E_ARG`,選填鍵改用預設)。
+- **每鍵只取一次**:同一物件被多處引用(如同一個 `style` 物件同時給 `conf.style` 與 `views[i].style`)時,其存取器只被呼叫一次,各處採用同一值;另 `conf` 內各物件之 `debug`(恰為 true 時再加 `funLog`)會被讀取一次,其值不使用。
+- **find.fn 之回傳**:須為一般物件(wsemi `isPlainObj`)。注入之非 Playwright 頁面替身回傳類別實例(或以之為原型者)時,由接受改為 reject `E_BOX_NOT_FOUND`;`Symbol.toStringTag` 偽稱他種類之一般物件由 `E_BOX_NOT_FOUND` 改為接受。經 Playwright 之序列化回傳不受影響。
 
 ## 已知限制
 - 字寬以繪製時之瀏覽器量測,字型不在時以替代字型量測並列注意 `FONT_FALLBACK`;以 Inkscape 開啟 svg 時之字寬可能不同。

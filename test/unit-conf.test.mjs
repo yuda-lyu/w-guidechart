@@ -5,6 +5,7 @@ import fs from 'fs'
 import path from 'path'
 import vm from 'vm'
 import assert from 'assert'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import WGuidechart from '../src/WGuidechart.mjs'
 import parseConf from '../src/parseConf.mjs'
 import { defaultStyle, defaultLayout } from '../src/defaults.mjs'
@@ -38,28 +39,35 @@ let r0 = (P) => P.cfg.views[0].regions[0]
 let NAME = 'invalid conf.views[0].name: must be a safe file name (letters, digits, . _ -; not reserved)'
 let FIND = 'invalid conf.views[0].regions[0].find: must be a find object with exactly one of sel, at, fn, union'
 class Klass {}
+//路徑鍵(conf.dirWork、conf.dirPng)之訊息: 判定與訊息之單一實作為 wsemi chkPath(非空字串、不含 NUL 之二分; 第 795 項裁定改以之為底), 另本套件限至多 4096 字元
+let STR = (p) => `invalid ${p}: must be a non-empty string`
+let NUL = (p) => `invalid ${p}: must not contain a NUL character`
+let LONG = (p) => `invalid ${p}: must be at most 4096 characters`
 let bads = [
     ['conf 為 null', (c) => null, 'invalid conf: must be a plain object'],
     ['conf 為陣列', (c) => [], 'invalid conf: must be a plain object'],
     ['conf 為類別實例', (c) => new Klass(), 'invalid conf: must be a plain object'],
     ['dirWork 未給', (c) => {
         delete c.dirWork
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, STR('conf.dirWork')],
     ['dirWork 為 null', (c) => {
         c.dirWork = null
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, STR('conf.dirWork')],
     ['dirWork 為空字串', (c) => {
         c.dirWork = ''
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, STR('conf.dirWork')],
     ['dirWork 為數字', (c) => {
         c.dirWork = 5
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, STR('conf.dirWork')],
     ['dirWork 含 NUL', (c) => {
         c.dirWork = 'a\0b'
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, NUL('conf.dirWork')],
+    ['dirWork 超過 4096 字元', (c) => {
+        c.dirWork = 'a'.repeat(4097)
+    }, LONG('conf.dirWork')],
     ['dirWork 為包裝字串', (c) => {
         c.dirWork = new String('x') // eslint-disable-line no-new-wrappers
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, STR('conf.dirWork')],
     ['dirWork 之讀取拋錯', (c) => {
         Object.defineProperty(c, 'dirWork', {
             get() {
@@ -67,7 +75,31 @@ let bads = [
             },
             enumerable: true
         })
-    }, 'invalid conf.dirWork: must be a non-empty path string without NUL'],
+    }, STR('conf.dirWork')],
+    //conf.dirPng 為寫入目標(K3 之例外; dspec §11〈寫入或刪除目標之路徑 opt 比照〉, 第 795 項): 給了而無效即拒, 不改用預設 <dirWork>/png
+    ['dirPng 為數字', (c) => {
+        c.dirPng = 5
+    }, STR('conf.dirPng')],
+    ['dirPng 為空字串', (c) => {
+        c.dirPng = ''
+    }, STR('conf.dirPng')],
+    ['dirPng 含 NUL', (c) => {
+        c.dirPng = 'a\0b'
+    }, NUL('conf.dirPng')],
+    ['dirPng 超過 4096 字元', (c) => {
+        c.dirPng = 'a'.repeat(4097)
+    }, LONG('conf.dirPng')],
+    ['dirPng 為包裝字串', (c) => {
+        c.dirPng = new String('x') // eslint-disable-line no-new-wrappers
+    }, STR('conf.dirPng')],
+    ['dirPng 之讀取拋錯', (c) => {
+        Object.defineProperty(c, 'dirPng', {
+            get() {
+                throw new Error('x')
+            },
+            enumerable: true
+        })
+    }, STR('conf.dirPng')],
     ['env 未給', (c) => {
         delete c.env
     }, 'invalid conf.env: must be a plain object'],
@@ -264,8 +296,8 @@ describe('unit-conf', function() {
     describe('R-GC-ARG-02 選填鍵無效視為未給、改用預設(K3); 數字字串轉為數值(K4)', function() {
         let rows = [
             ['dirPng 未給 → <dirWork>/png', null, (P) => P.cfg.dirs.png, path.resolve('./test/_tmp/conf/pc/png')],
-            ['dirPng 為數字 → 預設', (c) => {
-                c.dirPng = 5
+            ['dirPng 為 null → 預設(未給)', (c) => {
+                c.dirPng = null
             }, (P) => P.cfg.dirs.png, path.resolve('./test/_tmp/conf/pc/png')],
             ['dirPng 有效', (c) => {
                 c.dirPng = './test/_tmp/conf/out'
@@ -457,10 +489,13 @@ describe('unit-conf', function() {
                 c.views[0].cap = '某圖'
                 c.views[0].openOpt = { a: 1 }
             }, (P) => v0(P).src.cap, '某圖'],
-            ['opt 為字串 → 整份預設', null, (P) => P.o, { capture: false, debug: false, names: null, funLog: null, onTrace: null }, 'x'],
-            ['opt.capture 為 \'true\' → 預設 false', null, (P) => P.o.capture, false, { capture: 'true' }],
-            ['opt.names 為字串 → 預設(全部)', null, (P) => P.o.names, null, { names: 'a' }],
-            ['opt.names 含空字串 → 預設(全部)', null, (P) => P.o.names, null, { names: [''] }],
+            //opt 本身與 opt.names 為 K3 之例外(第 795 項裁定): 給了而無效即拒, 見〈R-GC-ARG-06〉; 此表只列未給與維持 K3 之 opt.capture
+            ['opt 未給(undefined) → 整份預設', null, (P) => P.o, { capture: false, debug: false, names: null, funLog: null, onTrace: null }, undefined],
+            ['opt 為 null → 整份預設', null, (P) => P.o, { capture: false, debug: false, names: null, funLog: null, onTrace: null }, null],
+            ['opt.capture 為 \'true\' → 預設 false(維持 K3: 只繪製, 不擴大寫入或執行範圍)', null, (P) => P.o.capture, false, { capture: 'true' }],
+            ['opt.names 為 undefined、null → 預設(全部)', null, (P) => [P.o.names, pc(null, { names: null }).o.names], [null, null], { names: undefined }],
+            ['opt.names 為空陣列 → 有效(解析為空陣列; 處理零張圖見〈R-GC-ARG-06〉)', null, (P) => P.o.names, [], { names: [] }],
+            ['opt.names 有效 → 快照', null, (P) => P.o.names, ['a', 'b'], { names: ['a', 'b'] }],
             ['opt.funLog、onTrace 非函數 → 預設', null, (P) => [P.o.funLog, P.o.onTrace], [null, null], { funLog: 5, onTrace: 'x' }],
             ['選填鍵之讀取拋錯 → 預設(V11)', (c) => {
                 c.style = {}
@@ -816,7 +851,8 @@ describe('unit-conf', function() {
             }
         })
 
-        it('必給之 conf: getPrototypeOf 陷阱拋錯之 Proxy → E_ARG(不逸出); 包裝一般物件而 get 陷阱拋錯之 Proxy → 屬一般物件, 讀鍵拋錯即該鍵無效(V11)→ E_ARG', async function() {
+        it('必給之 conf: getPrototypeOf 陷阱拋錯之 Proxy → E_ARG(不逸出); 包裝一般物件而 getOwnPropertyDescriptor 陷阱拋錯之 Proxy → 屬一般物件, 讀鍵拋錯即該鍵無效(V11)→ E_ARG', async function() {
+            //讀鍵經 wsemi getOptReader(第 795 項): 只取自有屬性之描述子, Proxy 只觸發 getOwnPropertyDescriptor 陷阱(get 陷阱不被諮詢, 見下一案)
             let c1 = new Proxy(base(path.join(fdTmp, 'proto'), spy().launchBrowser), {
                 getPrototypeOf() {
                     throw new Error('proto secret')
@@ -824,13 +860,347 @@ describe('unit-conf', function() {
             })
             await rejects(c1, 'invalid conf: must be a plain object')
             let c2 = new Proxy(base(path.join(fdTmp, 'getter'), spy().launchBrowser), {
-                get() {
-                    throw new Error('get secret')
+                getOwnPropertyDescriptor() {
+                    throw new Error('desc secret')
                 }
             })
-            await rejects(c2, 'invalid conf.dirWork: must be a non-empty path string without NUL')
+            await rejects(c2, STR('conf.dirWork'))
             assert.ok(!fs.existsSync(path.join(fdTmp, 'proto')))
             assert.ok(!fs.existsSync(path.join(fdTmp, 'getter')))
+        })
+    })
+
+    describe('R-GC-ARG-05 讀鍵經 wsemi getOptReader: 只讀自有屬性、每鍵只取一次; conf 與 opt 同法(第 795 項; dspec §4 V4 丙)', function() {
+        let rejects = async (c, msg, dirWork) => {
+            let s = spy()
+            c.env.launchBrowser = s.launchBrowser
+            let err = await WGuidechart(c, { capture: true }).then(() => null, (e) => e)
+            assert.ok(err, 'must reject')
+            assert.strictEqual(err.code, 'E_ARG')
+            assert.strictEqual(err.message, msg)
+            assert.strictEqual(s.st.n, 0) //未起瀏覽器
+            assert.strictEqual(fs.existsSync(dirWork), false) //未建資料夾(V17)
+        }
+        //他 realm(vm 新 context)之 Object.prototype: 以之為原型者仍為一般物件(O1), 其上之鍵為繼承之鍵; 只汙染該 context, 不動本 realm
+        let realmProto = (src) => {
+            let ctx = vm.createContext({})
+            vm.runInContext(src, ctx)
+            return Object.getPrototypeOf(vm.runInContext('({})', ctx))
+        }
+
+        it('opt 只讀自有屬性: 繼承之 capture、debug、names、funLog、onTrace 皆視為未給; 自有之鍵照讀', function() {
+            //V4: 只讀一般物件之自有屬性(舊版以 opt[k] 讀而採用繼承之鍵)
+            let P0 = realmProto('Object.prototype.capture = true; Object.prototype.debug = true; Object.prototype.names = ["a"]; Object.prototype.funLog = () => {}; Object.prototype.onTrace = () => {}')
+            let P = pc(null, Object.create(P0))
+            assert.strictEqual(P.err, null)
+            assert.deepStrictEqual(P.o, { capture: false, debug: false, names: null, funLog: null, onTrace: null })
+            let fl = () => {}
+            let P2 = pc(null, Object.assign(Object.create(P0), { capture: false, funLog: fl }))
+            assert.strictEqual(P2.o.capture, false) //自有之 false 照讀(繼承之 true 不讀)
+            assert.strictEqual(P2.o.funLog, fl)
+            assert.strictEqual(P2.o.debug, false)
+        })
+
+        it('conf 與其下之物件(conf、views[i]、regions[j]、find)只讀自有屬性: 繼承之 dirPng、style、capture、crop、side、mode 皆視為未給', function() {
+            //conf 之讀鍵與 opt 同法(主控定, 原則 4); 舊版以 o[k] 讀而採用繼承之鍵
+            let P0 = realmProto('Object.prototype.dirPng = "./test/_tmp/conf/inherited"; Object.prototype.style = { fs: 30 }; Object.prototype.capture = { settle: "fonts" }; Object.prototype.crop = [0, 0, 10, 10]; Object.prototype.side = "left"; Object.prototype.mode = "box"')
+            let own = (o) => Object.assign(Object.create(P0), o)
+            let c = base('./test/_tmp/conf/pc', () => null)
+            let find = own({ sel: '#x' })
+            let reg = own({ label: '甲', find })
+            let view = own({ name: 'a', open: () => {}, regions: [reg] })
+            let P = parseConf(own({ dirWork: c.dirWork, env: c.env, views: [view] }))
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(P.cfg.dirs.png, path.resolve('./test/_tmp/conf/pc/png')) //繼承之 dirPng 不讀
+            assert.strictEqual(v0(P).st.fs, defaultStyle.fs) //繼承之 style 不讀
+            assert.strictEqual(P.cfg.capture.settle, 'stable') //繼承之 capture 不讀
+            assert.strictEqual(v0(P).crop, null) //views[0] 繼承之 crop 不讀
+            assert.deepStrictEqual(r0(P).ovr, {}) //regions[0] 繼承之 side 不讀
+            assert.strictEqual(r0(P).find.mode, 'fit') //find 繼承之 mode 不讀
+        })
+
+        it('必給之 conf.dirWork 只為繼承之鍵 → 視為未給 → E_ARG, 且無副作用', async function() {
+            let dirWork = path.join(fdTmp, 'inheritedWork')
+            let P0 = realmProto(`Object.prototype.dirWork = ${JSON.stringify(dirWork)}`)
+            let c = Object.assign(Object.create(P0), base(dirWork, () => null))
+            delete c.dirWork
+            await rejects(c, STR('conf.dirWork'), dirWork)
+        })
+
+        it('Proxy 只觸發 getOwnPropertyDescriptor 陷阱(get 陷阱不被諮詢), 每個宣告之鍵恰取一次: opt、conf', function() {
+            //getOptReader 之讀法: 只取一次描述子; 舊版以 o[k] 經 get 陷阱讀(get 陷阱拋錯時各鍵無效)
+            let count = (target) => {
+                let n = {}
+                let p = new Proxy(target, {
+                    getOwnPropertyDescriptor(t, k) {
+                        n[k] = (n[k] || 0) + 1
+                        return Reflect.getOwnPropertyDescriptor(t, k)
+                    },
+                    get() {
+                        throw new Error('get secret')
+                    },
+                })
+                return { n, p }
+            }
+            let fl = () => {}
+            let po = count({ capture: true, debug: true, funLog: fl, names: ['a'] })
+            let pcf = count(base('./test/_tmp/conf/pc', () => null))
+            let P = parseConf(pcf.p, po.p)
+            assert.strictEqual(P.err, null)
+            assert.deepStrictEqual([P.o.capture, P.o.debug, P.o.funLog, P.o.names], [true, true, fl, ['a']])
+            assert.deepStrictEqual(po.n, { debug: 1, funLog: 1, onTrace: 1, capture: 1, names: 1 })
+            assert.strictEqual(v0(P).name, 'a')
+            for (let k of ['dirWork', 'dirPng', 'env', 'style', 'layout', 'capture', 'views']) {
+                assert.strictEqual(pcf.n[k], 1, k)
+            }
+        })
+
+        it('同一物件被多處引用時每鍵仍只取一次(同一份讀取結果): 共用之 style 之 getter 只被呼叫 1 次, 兩處皆採用其值', function() {
+            let n = 0
+            let st = {
+                get fs() {
+                    n++
+                    return 30 + n //每次讀取之值不同; 只讀一次則兩處相同
+                },
+            }
+            let P = pc((c) => {
+                c.style = st
+                c.views[0].style = st
+            })
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(n, 1)
+            assert.strictEqual(v0(P).st.fs, 31)
+        })
+
+        it('conf 內各物件未宣告之 debug、funLog 不生效: 不因之警告, 亦不呼叫其 funLog; 警告只經 opt.funLog(\'warn\', { msg }), 每次呼叫各一則', function() {
+            //getOptReader 建立時會讀各物件之 debug 與 funLog, 本套件不用其寬鬆讀取 rd()(其警告出口之簽章與本套件 funLog 不同)
+            let calls = 0
+            let cf = () => {
+                calls++
+            }
+            let P = pc((c) => {
+                Object.assign(c, { debug: true, funLog: cf })
+                c.style = { fs: 'bad', debug: true, funLog: cf }
+            })
+            assert.strictEqual(P.err, null)
+            assert.deepStrictEqual(P.warns, [])
+            assert.strictEqual(calls, 0)
+            let logs = []
+            for (let k = 0; k < 2; k++) {
+                let P2 = pc((c) => {
+                    Object.assign(c, { debug: true, funLog: cf })
+                    c.style = { fs: 'bad' }
+                }, { debug: true, funLog: (...a) => logs.push(a) })
+                assert.deepStrictEqual(P2.warns, ['[w-guidechart] invalid conf.style.fs: must be a positive number up to 400, using the default'])
+            }
+            assert.strictEqual(calls, 0)
+            assert.deepStrictEqual(logs, []) //parseConf 不直接呼叫 funLog(由入口送出 P.warns)
+        })
+
+    })
+
+    describe('R-GC-ARG-06 K3 之例外之鍵: opt.names 與 opt 本身、路徑經 wsemi chkPath(第 795 項主控裁定)', function() {
+        let OPT = 'invalid opt: must be a readable object'
+        let NAMES = 'invalid opt.names: must be an array of non-empty strings'
+        //經公開入口: reject E_ARG(固定訊息、不回顯值), 先於任何開頁與寫檔(未起瀏覽器、未建資料夾; V17)
+        let rejectsOpt = async (opt, msg, tag) => {
+            let dirWork = path.join(fdTmp, `ex${tag}`)
+            let s = spy()
+            let err = await WGuidechart(base(dirWork, s.launchBrowser), opt).then(() => null, (e) => e)
+            assert.ok(err, 'must reject')
+            assert.strictEqual(err.code, 'E_ARG')
+            assert.strictEqual(err.message, msg)
+            assert.strictEqual(s.st.n, 0) //未起瀏覽器
+            assert.strictEqual(fs.existsSync(dirWork), false) //未建資料夾
+        }
+
+        it('opt 給了而非一般物件(類別實例、陣列、函數、字串、數字、0、空字串、false、已撤銷之 Proxy、getPrototypeOf 陷阱拋錯之 Proxy)→ reject E_ARG(opt 含 K3 例外之鍵 names; V4 丙), 無副作用', async function() {
+            class Opt {
+                constructor() {
+                    this.capture = true
+                    this.names = ['a']
+                }
+            }
+            let rev = Proxy.revocable({ capture: true }, {})
+            rev.revoke()
+            let thr = new Proxy({ capture: true }, {
+                getPrototypeOf() {
+                    throw new Error('proto secret')
+                }
+            })
+            let opts = [new Opt(), [true], () => {}, 'x', 5, 0, '', false, true, rev.proxy, thr]
+            for (let [k, o] of opts.entries()) {
+                await rejectsOpt(o, OPT, `nonplain${k}`)
+            }
+        })
+
+        it('opt 為 undefined、null → 視為未給(取預設), 不拒', function() {
+            for (let o of [undefined, null]) {
+                let P = pc(null, o)
+                assert.strictEqual(P.err, null)
+                assert.deepStrictEqual(P.o, { capture: false, debug: false, names: null, funLog: null, onTrace: null })
+            }
+        })
+
+        it('opt.names 給了而無效(非陣列、含非字串或空字串之元素、有空洞、偽陣列、讀取拋錯)→ reject E_ARG, 無副作用(舊: 改處理全部圖並覆寫其輸出)', async function() {
+            let rev = Proxy.revocable([], {})
+            rev.revoke()
+            let thrElem = ['a']
+            Object.defineProperty(thrElem, 1, {
+                get() {
+                    throw new Error('elem secret')
+                },
+                enumerable: true
+            })
+            let thrNames = {}
+            Object.defineProperty(thrNames, 'names', {
+                get() {
+                    throw new Error('names secret')
+                },
+                enumerable: true
+            })
+            let bad = [
+                { names: 'a' }, { names: 5 }, { names: true }, { names: {} }, { names: { 0: 'a', length: 1 } },
+                { names: new Map([[0, 'a']]) }, { names: () => ['a'] },
+                { names: [''] }, { names: ['a', ''] }, { names: [5] }, { names: [null] }, { names: [['a']] }, { names: [undefined] },
+                { names: [, 'a'] }, // eslint-disable-line no-sparse-arrays
+                { names: new String('a') }, // eslint-disable-line no-new-wrappers
+                { names: new Array(100001) },
+                { names: { [Symbol.toStringTag]: 'Array', 0: 'a', length: 1 } },
+                { names: rev.proxy }, { names: thrElem }, thrNames,
+            ]
+            for (let [k, o] of bad.entries()) {
+                await rejectsOpt(o, NAMES, `names${k}`)
+            }
+        })
+
+        it('opt.names 無效之拒絕發生於警告之後、不吞其他鍵之警告: debug 時 capture 之警告仍經 funLog 送出, 之後 reject; 訊息不含值', async function() {
+            let logs = []
+            let dirWork = path.join(fdTmp, 'exwarn')
+            let s = spy()
+            let err = await WGuidechart(base(dirWork, s.launchBrowser), { debug: true, funLog: (label, info) => logs.push([label, info]), capture: 'secret-value', names: 'secret-names' }).then(() => null, (e) => e)
+            assert.strictEqual(err.code, 'E_ARG')
+            assert.strictEqual(err.message, NAMES)
+            assert.deepStrictEqual(logs, [['warn', { msg: '[w-guidechart] invalid opt.capture: must be a boolean, using the default' }]])
+            assert.ok(!JSON.stringify(logs).includes('secret') && !err.message.includes('secret'))
+            assert.strictEqual(s.st.n, 0)
+            assert.strictEqual(fs.existsSync(dirWork), false)
+        })
+
+        it('opt.capture 維持 K3(無效 → 預設 false 即只繪製, 不擴大寫入或執行範圍): 不拒, debug 時警告一則', function() {
+            let P = pc(null, { debug: true, capture: 1 })
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(P.o.capture, false)
+            assert.deepStrictEqual(P.warns, ['[w-guidechart] invalid opt.capture: must be a boolean, using the default'])
+        })
+
+        //opt.names 三態: 未給(undefined、null)＝全部圖、空陣列＝零張圖、無效＝拒(第 795 項主控裁定; 空陣列舊制為處理全部圖, 會擴大寫入範圍)
+        let mkZero = (tag) => {
+            let st = { launch: 0, open: 0, openPage: 0, after: 0, log: 0, trace: 0 }
+            let dirWork = path.join(fdTmp, `zero${tag}`)
+            let conf = {
+                dirWork,
+                env: {
+                    launchBrowser: () => {
+                        st.launch++
+                        throw new Error('stop at launch')
+                    },
+                    openPage: () => {
+                        st.openPage++
+                    },
+                    afterCapture: () => {
+                        st.after++
+                    },
+                },
+                views: [
+                    { name: 'a', open: () => st.open++, regions: [{ label: '甲', find: { sel: '#x' } }] },
+                    { name: 'b', open: () => st.open++, regions: [] },
+                ],
+            }
+            let opt = (more) => ({ funLog: () => st.log++, onTrace: () => st.trace++, ...more })
+            return { st, dirWork, conf, opt }
+        }
+
+        it('opt.names 為空陣列 → 零張圖: resolve [], 不起瀏覽器、不開頁、不執行任何圖之 open、不建資料夾、不寫檔、無 funLog 與 onTrace 事件(取景與只繪製皆然)', async function() {
+            //裁定: 依字面「沒有要處理的圖」; 舊制改處理全部圖(對全部圖開頁、執行 open 並覆寫輸出)
+            for (let [k, capture] of [true, false].entries()) {
+                let z = mkZero(`empty${k}`)
+                let res = await WGuidechart(z.conf, z.opt({ names: [], capture }))
+                assert.ok(Array.isArray(res) && res.length === 0, '須回傳空陣列')
+                assert.deepStrictEqual(z.st, { launch: 0, open: 0, openPage: 0, after: 0, log: 0, trace: 0 })
+                assert.strictEqual(fs.existsSync(z.dirWork), false) //未建資料夾即未寫任何檔
+            }
+        })
+
+        it('opt.names 未給、null、非空 → 仍進入流程(以走到起瀏覽器為正向證據): 未給與 null 為全部圖, 非空為子集; 只有空陣列為零張圖', async function() {
+            for (let [k, names] of [undefined, null, ['a'], ['a', 'b']].entries()) {
+                let z = mkZero(`flow${k}`)
+                let err = await WGuidechart(z.conf, z.opt({ names, capture: true })).then(() => null, (e) => e)
+                assert.ok(err, 'must reject at launch')
+                assert.strictEqual(err.code, 'E_BROWSER') //launchBrowser 拋錯之固定訊息
+                assert.strictEqual(err.message, 'conf.env.launchBrowser failed')
+                assert.strictEqual(z.st.launch, 1)
+            }
+        })
+
+        it('opt.names 為空陣列仍先檢測全部輸入: conf 無效 → E_ARG(不因零張圖而略過檢測); 無效之 names 仍拒(與空陣列有別)', async function() {
+            let z = mkZero('badconf')
+            z.conf.views[0].name = ''
+            let err = await WGuidechart(z.conf, { names: [] }).then(() => null, (e) => e)
+            assert.ok(err)
+            assert.strictEqual(err.code, 'E_ARG')
+            assert.strictEqual(err.message, NAME)
+            let z2 = mkZero('badnames')
+            let e2 = await WGuidechart(z2.conf, { names: [[]] }).then(() => null, (e) => e)
+            assert.ok(e2)
+            assert.strictEqual(e2.message, NAMES)
+        })
+
+        it('opt.names 有效者為快照: 各元素只讀一次、回傳非同一參照、內容相同(檢測之值即使用之值, K4、V11)', function() {
+            let n = 0
+            let src = ['a']
+            Object.defineProperty(src, 1, {
+                get() {
+                    n++
+                    return 'b'
+                },
+                enumerable: true
+            })
+            let P = pc(null, { names: src })
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(n, 1)
+            assert.notStrictEqual(P.o.names, src)
+            assert.deepStrictEqual(P.o.names, ['a', 'b'])
+        })
+
+        it('opt.names 只經 getOptReader 之 rd.strict 讀: 他 realm 之陣列有效; 繼承之 names 不讀(視為未給)', function() {
+            let P = pc(null, { names: vm.runInNewContext('["a", "b"]') })
+            assert.strictEqual(P.err, null)
+            assert.deepStrictEqual(P.o.names, ['a', 'b'])
+            let ctx = vm.createContext({})
+            vm.runInContext('Object.prototype.names = 5', ctx) //繼承之無效值: 若被讀取即應拒
+            let o = Object.create(Object.getPrototypeOf(vm.runInContext('({})', ctx)))
+            let P2 = pc(null, o)
+            assert.strictEqual(P2.err, null)
+            assert.strictEqual(P2.o.names, null)
+        })
+
+        it('路徑(dirWork、dirPng)之判定與訊息為 wsemi chkPath 之單一實作: 與 chkPath 同一訊息; 4096 字元為上限(恰 4096 有效)', function() {
+            for (let v of [5, '', 'a\0b', {}, [], true, new String('x')]) { // eslint-disable-line no-new-wrappers
+                let P = pc((c) => {
+                    c.dirPng = v
+                })
+                assert.strictEqual(P.err.code, 'E_ARG')
+                assert.strictEqual(P.err.message, chkPath(v, 'conf.dirPng'))
+            }
+            let long = 'a'.repeat(4096)
+            let P = pc((c) => {
+                c.dirWork = long
+                c.dirPng = long
+            })
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(P.cfg.dirWork, path.resolve(long))
+            assert.strictEqual(P.cfg.dirs.png, path.resolve(long))
         })
     })
 

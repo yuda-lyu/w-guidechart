@@ -136,6 +136,30 @@ describe('api-WGuidechart', function() {
         assert.deepStrictEqual(lc.st, { launched: 1, closed: 1 })
     })
 
+    it('R-GC-FLOW-03 opt.names 為空陣列 → 零張圖: resolve [], 不再啟動瀏覽器, 既有輸出之檔案樹(檔名、大小、修改時間)不變(取景與只繪製皆然)', async function() {
+        let lc = makeLauncher()
+        let conf = mkConf('names0', lc.launchBrowser)
+        await WGuidechart(conf, { capture: true })
+        assert.deepStrictEqual(lc.st, { launched: 1, closed: 1 })
+        //檔案樹快照: 相對路徑、大小、修改時間(毫秒)——多寫一檔、少一檔、改寫任一檔(內容或時間)皆使快照不同
+        let snap = (d) => fs.readdirSync(d, { recursive: true }).sort().map((rel) => {
+            let st = fs.statSync(path.join(d, rel))
+            return [rel, st.isDirectory() ? -1 : st.size, st.mtimeMs]
+        })
+        let before = snap(conf.dirWork)
+        assert.ok(before.length === 9, `取景後應有 4 個資料夾(shots、data、svg、png)與 5 檔(實得 ${before.length} 項)`)
+        for (let capture of [true, false]) {
+            let res = await WGuidechart(conf, { capture, names: [] })
+            assert.ok(Array.isArray(res) && res.length === 0, '須回傳空陣列')
+            assert.deepStrictEqual(lc.st, { launched: 1, closed: 1 }) //未再啟動
+            assert.deepStrictEqual(snap(conf.dirWork), before) //未寫任何檔
+        }
+        //對照: 非空之 names 確會重寫該圖之輸出(證快照看得見改寫)
+        await WGuidechart(conf, { capture: true, names: ['demo-main'] })
+        assert.deepStrictEqual(lc.st, { launched: 2, closed: 2 })
+        assert.notDeepStrictEqual(snap(conf.dirWork), before)
+    })
+
     it('R-GC-CROP-01 crop: 輸出寬＝裁切寬＋2×ext; 裁切超出截圖或功能區落在裁切外 → E_CROP', async function() {
         let lc = makeLauncher()
         let conf = mkConf('crop', lc.launchBrowser)

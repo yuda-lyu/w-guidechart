@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import isobj from 'wsemi/src/isobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import mkErr from './mkErr.mjs'
@@ -42,12 +42,13 @@ function readData(cfg, v) {
     let num = (v) => (typeof v === 'number' ? v : Number(String(v).trim()))
     let isN = (v) => (typeof v === 'number' || typeof v === 'string') && isenum(v)
     let isI = (v) => (typeof v === 'number' || typeof v === 'string') && iseint(v, { min: 1, max: 100000 })
-    if (!isobj(d) || !isobj(d.size) || !isI(d.size.width) || !isI(d.size.height) || !Array.isArray(d.regions)) {
+    //物件之判定為 O1(wsemi isPlainObj; JSON.parse 之物件皆為一般物件, 與舊判定〔以 Object.prototype.toString 判種類〕之結果相同)
+    if (!isPlainObj(d) || !isPlainObj(d.size) || !isI(d.size.width) || !isI(d.size.height) || !Array.isArray(d.regions)) {
         throw bad()
     }
     let ks = ['x1', 'y1', 'x2', 'y2']
     let rds = d.regions.map((r) => {
-        if (!isobj(r) || typeof r.findKey !== 'string' || !isobj(r.box) || ks.some((k) => !isN(r.box[k]))) {
+        if (!isPlainObj(r) || typeof r.findKey !== 'string' || !isPlainObj(r.box) || ks.some((k) => !isN(r.box[k]))) {
             throw bad()
         }
         return { findKey: r.findKey, box: { x1: num(r.box.x1), y1: num(r.box.y1), x2: num(r.box.x2), y2: num(r.box.y2) } }

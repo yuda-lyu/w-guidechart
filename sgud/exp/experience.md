@@ -28,3 +28,16 @@
 1. **以 `Object.prototype.toString` 判物件者會讀 `Symbol.toStringTag`,即呼叫使用端定義之存取器**:自寫之 `isPlain` 先 `isobj` 再比原型,檢測 `find.arg` 時會呼叫其 `Symbol.toStringTag` getter 1 次,與 R-GC-ARG-02「檢測期間不呼叫使用端之方法」不符,而原有之 toJSON／getter 案未涵蓋此鍵(Symbol 鍵不在 `Object.keys` 內).改用只看原型之 `isPlainObj` 後為 0 次;新案以計數斷言.
 2. **單一判定換用 wsemi 時,依站點全集設計測試並以逐站點變異證接線**:`isPlainObj` 有 9 處呼叫點,寫測試時逐點對照(`parseStyle` 之 shadow 站點須另給他 realm 之 `shadow`,只給 `style` 打不到);他 realm 之 `conf` 以 `vm.runInNewContext` 一次建整份(含 `env`、`views`、`regions`、`find`),一案即涵蓋 5 個站點.9 處逐一改回舊判定(腳本於鏡像根跑 `unit-conf`),9/9 皆有案轉紅.
 3. **wsemi 升版之核對以封閉集比對最省**:以使用端用到之 11 個 wsemi 函數為起點展開相對 import,22 檔於 1.9.90 與 1.9.91 間逐字相同,即可判定升版對既有呼叫無影響;README〈Next release〉列之破壞性變更(寫入類函數、原子寫入、`getOptReader`)本套件皆未使用.
+
+## 2026-12-02 讀鍵改經 wsemi getOptReader、dirPng 改為 K3 之例外(排程第 795 項)
+
+1. **getOptReader 之寬鬆讀取 `rd()` 自帶警告出口,與本套件之 funLog 簽章衝突**:其警告以 `funLog(msg, { fn, reason, key })` 送出且每行程去重,本套件之 `opt.funLog` 為 `(label, info)`、警告每次呼叫各一則(R-GC-ARG-03).故只取 `status`、`read`、`strict`、`opt`,種類檢測、K4 轉換與警告留在本模組.以「conf 內各物件帶 `debug: true` 與 `funLog` 而不被呼叫」之案釘住(變異「opt1 另呼叫 `rd()`」轉紅).
+2. **getOptReader 用在 conf 時會讀各物件之 `debug`(恰為 true 時再讀 `funLog`)**:二鍵對 conf 為未宣告之鍵,值不使用;以 Proxy 之 `getOwnPropertyDescriptor` 陷阱計數時,`debug` 亦計 1 次,斷言時只對宣告之鍵逐一比對.
+3. **「只讀自有屬性」之鑑別資料用他 realm 之 Object.prototype**:`vm.createContext` 內汙染 `Object.prototype`,再以 `Object.create(該原型)` 建物件——仍為一般物件(O1 收他 realm 之原生 Object 原型)、繼承之鍵可觀察,不汙染本 realm,`mocha --parallel` 下亦安全.舊版 `o[k]` 讀到繼承之鍵,修前紅 5 案.
+4. **讀取器須依物件快取**:每次讀鍵另建 getOptReader 時,共用之物件(同一 `style` 給 `conf.style` 與 `views[i].style`)之存取器被呼叫兩次且兩處取值可不同;以 `Map` 依物件快取後為 1 次(變異「不快取」轉紅 2 案).
+5. **改用通用檢查後之舊閘門即刪**:opt 之 `isPlainObj` 閘門與 getOptReader 對非一般物件「各鍵為未給」之處置重疊,拿掉後結果全同,依變異判讀之規則刪除而不保留為備援.
+6. **以頁面替身測取景之回傳判定,以下一步之固定訊息為正向證據**:替身之量框一律拋錯,通過判定者必為 `E_BROWSER measuring failed`,未通過者為 `E_BOX_NOT_FOUND`;不必建完整之繪製替身.`render.mjs` 之輸入為 `JSON.parse` 之結果,`isobj` 與 `isPlainObj` 逐節點相同(隨機 653845 節點),屬等價改動,無法以測試分辨.
+7. **(同項,主控裁定續輪)K3 例外之判準為「無效時改用預設是否擴大寫入或執行範圍」**:`opt.names` 無效 → 全部圖(對未選取之圖開頁、執行其 `open`、覆寫輸出)為擴大,列例外;`opt.capture` 無效 → `false`(只繪製)為縮小,維持 K3,於 JSDoc、README、帳本註明取捨.`opt` 含例外之鍵時,依 V4 丙須同時拒非一般物件之 `opt`(`0`、空字串、`false` 亦是——舊制視為 `{}`);判斷「opt 本身無效」改讀 `rd.opt` 狀態(`invalid`／`unreadable`),不靠訊息字串(`rd.strict` 對 opt 本身與鍵之失敗皆為 `Error`,訊息不同但前綴固定為 `opt.`).
+8. **`rd.strict` 用於 conf 類之鍵時,訊息須捕捉後以本套件之路徑重發**:其訊息固定 `invalid opt.<key>: …`;`strict` 包裝以 `seen` 記下檢測時之值,重發時依值取訊息(路徑之二分訊息隨值而異),讀取拋錯則 `seen` 為空、視同未給之訊息.以「訊息不帶給定之值」之兩個變異(`req` 與 `strict` 各一)釘住.
+9. **路徑改以 `chkPath` 為底時,有效範圍須逐值對拍,不只看訊息案**:`chkPath` 無長度上限,本套件之 ≤4096 另留於 `pathMsg`;隨機 6000 組 `dirWork`／`dirPng`(含 4095／4096／4097 字元、NUL、非字串、包裝物件)新舊 `parseConf` 之有效與否、解析值逐筆相同(0 處不同),無效者訊息皆改為 `chkPath` 之二分(2883 筆);另以「kNames 不檢元素」之變異校準對拍工具(1106 處不同),證其看得見 `names` 之差異.
+10. **(主控裁定續輪之二)「零張」類語意之測試以正向與反向兩面證明**:`opt.names: []` 改為零張圖後,只斷言「回傳 `[]`」不夠(舊碼亦可能回 `[]` 而已起瀏覽器、建資料夾、覆寫輸出)——須同時斷言 `launchBrowser`、`open`、`openPage`、`afterCapture`、`funLog`、`onTrace` 皆 0 次與資料夾未建(單元,以 spy 與「launchBrowser 拋錯」使舊碼走到即現形),並以真瀏覽器與真檔案系統斷言既有輸出之檔案樹(檔名、大小、修改時間)不變;檔案樹快照須以對照案證其看得見改寫(非空 `names` 確會重寫而快照改變).反向面:未給、`null`、非空 `names` 仍進入流程(以走到起瀏覽器為正向證據),防「提前回傳」之條件過寬(變異 Z5、Z8 即此)。提前回傳之位置亦須有案:建資料夾之前(Z2)、起瀏覽器之前(Z3)各以變異釘住.

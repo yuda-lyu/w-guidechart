@@ -2,7 +2,7 @@
 
 本檔為已開發功能之現況(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本);藍圖見 `sgud/rule/rulebook.md`.接續工作先讀本檔;只記現況,過程寫入經驗.
 
-- 版本:發布由主控之流程遞增(本檔更新時 `package.json` 為 1.0.33,依賴 `wsemi ^1.9.91`).最近驗證:2026-12-01(排程第 789 項,O1 改用 wsemi `isPlainObj`),全部 8 檔(`mocha --parallel "test/*.test.mjs"`)245 passing、0 failing、0 pending(Windows 11、Node 24、w-playwright 1.0.8 之 headless shell);前次 2026-11-13 為 240,新增 5 案皆在 `unit-conf`.外審(terra)19 條(2026-11-12)已逐條處置.
+- 版本:發布由主控之流程遞增(本檔更新時 `package.json` 為 1.0.36,依賴 `wsemi ^1.9.93`,已為最新).最近驗證:2026-12-02(排程第 795 項含主控裁定續輪:讀鍵改經 wsemi `getOptReader`;K3 之例外為 `conf.dirPng`、`opt.names` 與含之之 `opt` 本身;路徑改以 wsemi `chkPath` 為底;`capture`／`render` 改用 `isPlainObj`),全部 9 檔(`npm test`,即 `mocha --parallel "test/*.test.mjs"`)275 passing、0 failing、0 pending(Windows 11、Node 24、headless shell);前次 2026-12-01 為 245,新增 30 案(`unit-conf` 26、`api-WGuidechart` 1、新檔 `unit-capture` 3);`opt.names: []` 改為零張圖(續輪之二).外審(terra)19 條(2026-11-12)已逐條處置;第 795 項未派外審.
 
 ## 功能現況
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 排版(Node 端純函式,規則 1～11、檢核碼、覆寫、與順序無關) | 完成;與原型 L3 等價 439/439 標籤、82/82 案(`LEAD_COVERS_TEXT` 未能構造觸發) | R-GC-LAYOUT-00～11、R-GC-CHECK-01、R-GC-OVR-01、R-GC-ORDER-01 | `unit-layout` |
 | 量框(sel、at、fn＋arg、union 收嚴、fit／box、pad)與字寬、字型存在判定 | 完成 | R-GC-PAGE-01、R-GC-MEASURE-01～03 | `unit-measureInPage`、`api-WGuidechart` |
-| 輸入檢測(宣告表含回呼之回傳值與資料檔、K3、K4、debug 警告、V9、V11、V17;不呼叫使用端之方法;O1 經 wsemi `isPlainObj`) | 完成(暫行手寫,見待辦);O1 判定已改用 wsemi `isPlainObj`(2026-12-01,第 789 項;自寫 `isPlain` 已刪) | R-GC-ARG-01～05 | `unit-conf`(177 案) |
+| 輸入檢測(宣告表含回呼之回傳值與資料檔、K3 與其例外〔`conf.dirPng`、`opt.names`、`opt` 本身〕、K4、debug 警告、V9、V11、V17;不呼叫使用端之方法;O1 經 wsemi `isPlainObj`;讀鍵經 wsemi `getOptReader`;路徑經 wsemi `chkPath`) | 完成:讀鍵經 `getOptReader`(只讀自有屬性、每鍵一次,conf 與 opt 同法);K3 例外 3 處(`dirPng`、`opt.names`、`opt` 給了而非一般物件)給了而無效即拒;`opt.capture` 維持 K3(無效 → 只繪製);路徑判定與訊息為 `chkPath`(另 ≤4096);`capture`、`render` 之物件判定改 `isPlainObj`(2026-12-02,第 795 項與主控裁定);宣告表仍暫行手寫(wsemi 之宣告表式整批解析未實作) | R-GC-ARG-01～06 | `unit-conf`(203 案)、`unit-capture`(3 案)、`api-WGuidechart`(`opt.names` 空陣列之真瀏覽器案) |
 | 取景(注入之瀏覽器、停放滑鼠、條件式穩定等待之兩道防線、onTrace) | 完成 | R-GC-SETTLE-01、R-GC-TRACE-01 | `unit-waitSettle`、`api-WGuidechart` |
 | 繪製(資料檔驗證〔N2 轉換、截圖可解碼〕、E_STALE、canvas 裁切、svg 跳脫、png、layout.json、FONT_FALLBACK) | 完成 | R-GC-DATA-01、R-GC-CROP-01、R-GC-SVG-01、R-GC-RENDER-01 | `api-WGuidechart`、`unit-measureInPage` |
 | 入口、失敗通道與遮罩、信任邊界 | 完成 | R-GC-API-01、R-GC-ERR-01、R-GC-FLOW-01～04、R-GC-TRUST-01 | `api-WGuidechart`、`unit-pkg` |
@@ -31,6 +31,7 @@
 
 ## 待辦
 
-- R-GC-ARG-05:wsemi 之公開 opt 解析函數上線後,`src/parseConf.mjs` 改用之(主控裁定 D-3).wsemi 1.9.91 之 `getOptReader` 已擴充(`rd.strict`、`rd.int`、`rd.status`、`rd.opt`、`{ keys }`),是否以之執行本項待主控排程;另 `opt` 之讀鍵現為 `o[k]`(含繼承之鍵),與 dspec §4 V4「只讀自有屬性」不同,併入本項處理.
-- `src/capture.mjs:36`(`find.fn` 之回傳)、`src/render.mjs:45,50`(資料檔)以 wsemi `isobj` 判物件,未改用 `isPlainObj`:其輸入來自 Playwright 之序列化回傳與 `JSON.parse`,不會出現他 realm 物件或類別實例,兩者結果相同;只在注入非 Playwright 之頁面替身時可見差異(類別實例會被 `isobj` 接受).
+- R-GC-ARG-05:wsemi 之宣告表式整批解析(dspec §7「opt 解析」,回 `{ err, o }`)上線後,`src/parseConf.mjs` 之手寫宣告表改用之(主控裁定 D-3);讀鍵已改經 `getOptReader`(第 795 項).
+- 已回饋、待 wsemi 處理(`sgud/feedback/feedback.md`):`getOptReader` 之寬鬆讀取之警告出口與本套件 funLog 簽章衝突、用於 conf 時會讀未宣告之 `debug`／`funLog`、`rd.strict` 之訊息固定以 `opt.` 為前綴(conf 之鍵須捕捉重發).
+- 已知取捨:`opt.capture` 誤傳 `'true'` 等無效值時改為只繪製(以既有截圖產圖;無截圖或 `find` 已變時 `E_NOT_CAPTURED`／`E_STALE`),不拒——判準為「無效時改用預設是否擴大寫入或執行範圍」(R-GC-ARG-06).`opt.names` 三態:未給(`undefined`、`null`)＝全部圖、`[]`＝零張圖(resolve `[]`,不起瀏覽器、不開頁、不寫檔;2026-12-02 主控裁定續輪之二)、無效＝拒.
 - 未做:標準圖(pixel baseline;本輪決定不採,`test/pics` 未建)、負載試驗(派工未列).

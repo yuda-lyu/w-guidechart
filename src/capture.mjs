@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import isobj from 'wsemi/src/isobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import mkErr from './mkErr.mjs'
@@ -26,14 +26,15 @@ async function resolveFind(page, f, p) {
         catch (err) {
             throw mkErr('E_BOX_NOT_FOUND', `find.fn failed: ${p}`, err)
         }
-        //回傳值為使用端之輸出: null 為量不到; 否則須為一般物件, 四值為 N3 嚴格數字(有限之原始 number); 各值只讀一次並以快照檢測與使用(V11、K4)
+        //回傳值為使用端之輸出: null 為量不到; 否則須為一般物件(O1, wsemi isPlainObj: 原型為 Object.prototype 或 null, 不讀 Symbol.toStringTag;
+        //  注入之非 Playwright 頁面替身回傳類別實例者為無效), 四值為 N3 嚴格數字(有限之原始 number); 各值只讀一次並以快照檢測與使用(V11、K4)
         if (r === null || r === undefined) {
             return { rect: null, pad: f.pad }
         }
         let s = {}
         let bad = false
         try {
-            bad = !isobj(r)
+            bad = !isPlainObj(r)
             for (let k of ['x1', 'y1', 'x2', 'y2']) {
                 s[k] = bad ? undefined : r[k]
                 bad = bad || typeof s[k] !== 'number' || !isenum(s[k])
