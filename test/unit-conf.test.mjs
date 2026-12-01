@@ -3,6 +3,7 @@
 //  選填鍵無效: 經 parseConf(入口之檢測模組)斷言改用預設(K3)、數字字串轉為數值(K4); debug 之警告經入口斷言恰一次且不含值(K9)
 import fs from 'fs'
 import path from 'path'
+import vm from 'vm'
 import assert from 'assert'
 import WGuidechart from '../src/WGuidechart.mjs'
 import parseConf from '../src/parseConf.mjs'
@@ -598,14 +599,20 @@ describe('unit-conf', function() {
             await rejects(c2, 'invalid conf.views[0]: must be a plain object')
         })
 
-        it('conf 之 Symbol.toStringTag 讀取拋錯 → E_ARG(不逸出原錯誤); conf 為可撤銷之 Proxy(已撤銷)→ E_ARG', async function() {
-            let c = base(path.join(fdTmp, 'tag'), spy().launchBrowser)
-            Object.defineProperty(c, Symbol.toStringTag, {
-                get() {
-                    throw new Error('tag secret')
-                }
+        it('conf 之 Symbol.toStringTag 為拋錯之存取器 → 仍為一般物件、正常解析(不讀 toStringTag, 存取器未被呼叫, 原錯誤不逸出); conf 為可撤銷之 Proxy(已撤銷)→ E_ARG', async function() {
+            //dspec §4 V4、§3.6 O1: 一般物件只看原型(Object.prototype 或 null), 不讀 Symbol.toStringTag(第 789 項改用 wsemi isPlainObj; 舊自寫版讀之而判為無效)
+            let n = 0
+            let P = pc((c) => {
+                Object.defineProperty(c, Symbol.toStringTag, {
+                    get() {
+                        n++
+                        throw new Error('tag secret')
+                    }
+                })
             })
-            await rejects(c, 'invalid conf: must be a plain object')
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(n, 0)
+            assert.strictEqual(v0(P).name, 'a')
             let pr = Proxy.revocable(base(path.join(fdTmp, 'rev'), spy().launchBrowser), {})
             pr.revoke()
             await rejects(pr.proxy, 'invalid conf: must be a plain object')
@@ -730,6 +737,100 @@ describe('unit-conf', function() {
             })
             assert.strictEqual(P.err, null)
             assert.ok(r0(P).findKey.includes('() => null'))
+        })
+    })
+
+    describe('R-GC-ARG-02 O1 一般物件之判定為 wsemi isPlainObj(第 789 項; dspec §3.6 O1、§4 V4)', function() {
+        let rejects = async (c, msg) => {
+            let err = await WGuidechart(c, { capture: true }).then(() => null, (e) => e)
+            assert.ok(err, 'must reject')
+            assert.strictEqual(err.code, 'E_ARG')
+            assert.strictEqual(err.message, msg)
+        }
+
+        it('他 realm(vm 新 context)之一般物件為一般物件: conf 本身、conf.style、opt、find.arg 皆採用', function() {
+            //O1: 原型為 Object.prototype(含他 realm 之原生 Object 原型)→ 有效; 舊自寫版只認本 realm 之 Object.prototype 而判為無效
+            let lb = () => null
+            let op = () => {}
+            let c = vm.runInNewContext('({ dirWork: d, env: { launchBrowser: lb }, views: [{ name: "a", open: op, regions: [{ label: "甲", find: { sel: "#x" } }] }] })', { d: './test/_tmp/conf/realm', lb, op })
+            let P = parseConf(c)
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(v0(P).open, op)
+            assert.strictEqual(r0(P).find.sel, '#x')
+            let P2 = pc((c) => {
+                c.style = vm.runInNewContext('({ fs: 30, shadow: { blur: 9 } })')
+                c.views[0].regions[0].find = { fn: () => null, arg: vm.runInNewContext('({ k: 7, n: [1, { z: 2 }] })') }
+            }, vm.runInNewContext('({ debug: true })'))
+            assert.strictEqual(P2.err, null)
+            assert.strictEqual(v0(P2).st.fs, 30) //style 採用
+            assert.strictEqual(v0(P2).st.shadow.blur, 9) //style.shadow 採用
+            assert.strictEqual(P2.o.debug, true) //opt 採用
+            assert.deepStrictEqual(r0(P2).find.arg, { k: 7, n: [1, { z: 2 }] }) //find.arg 採用(快照為本 realm 之物件)
+            assert.deepStrictEqual(P2.warns, [])
+        })
+
+        it('Symbol.toStringTag 偽稱他種類之一般物件仍為一般物件; 原型為 null 者為一般物件', function() {
+            //O1: 不讀 Symbol.toStringTag; 原型為 null → 有效
+            let P = pc((c) => {
+                c.style = { [Symbol.toStringTag]: 'Array', fs: 30 }
+                c.layout = Object.assign(Object.create(null), { ext: 12 })
+            }, { debug: true })
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(v0(P).st.fs, 30)
+            assert.strictEqual(v0(P).lay.ext, 12)
+            assert.deepStrictEqual(P.warns, [])
+        })
+
+        it('find.arg 之 Symbol.toStringTag 為存取器 → 檢測時不呼叫(R-GC-ARG-02: 檢測期間不呼叫使用端之方法), 快照照收資料屬性', function() {
+            let n = 0
+            let arg = {
+                a: 1,
+                get [Symbol.toStringTag]() {
+                    n++
+                    return 'Object'
+                },
+            }
+            let P = pc((c) => {
+                c.views[0].regions[0].find = { fn: () => null, arg }
+            })
+            assert.strictEqual(P.err, null)
+            assert.strictEqual(n, 0)
+            assert.deepStrictEqual(r0(P).find.arg, { a: 1 })
+        })
+
+        it('非一般物件仍無效: 選填之 style 為類別實例、Map、Date、陣列、函數、以類別實例為原型者、getPrototypeOf 陷阱拋錯之 Proxy → 預設並警告一則', function() {
+            //O1 之無效: 陣列、Date、Map、類別實例、函數; 判型拋錯 → 不屬一般物件(不逸出)
+            let throwProto = new Proxy({ fs: 30 }, {
+                getPrototypeOf() {
+                    throw new Error('proto secret')
+                }
+            })
+            let bads = [new Klass(), new Map([['fs', 30]]), new Date(0), [30], () => 30, Object.create(new Klass()), throwProto]
+            for (let b of bads) {
+                let P = pc((c) => {
+                    c.style = b
+                }, { debug: true })
+                assert.strictEqual(P.err, null)
+                assert.deepStrictEqual(v0(P).st, defaultStyle)
+                assert.deepStrictEqual(P.warns, ['[w-guidechart] invalid conf.style: must be a plain object, using the default'])
+            }
+        })
+
+        it('必給之 conf: getPrototypeOf 陷阱拋錯之 Proxy → E_ARG(不逸出); 包裝一般物件而 get 陷阱拋錯之 Proxy → 屬一般物件, 讀鍵拋錯即該鍵無效(V11)→ E_ARG', async function() {
+            let c1 = new Proxy(base(path.join(fdTmp, 'proto'), spy().launchBrowser), {
+                getPrototypeOf() {
+                    throw new Error('proto secret')
+                }
+            })
+            await rejects(c1, 'invalid conf: must be a plain object')
+            let c2 = new Proxy(base(path.join(fdTmp, 'getter'), spy().launchBrowser), {
+                get() {
+                    throw new Error('get secret')
+                }
+            })
+            await rejects(c2, 'invalid conf.dirWork: must be a non-empty path string without NUL')
+            assert.ok(!fs.existsSync(path.join(fdTmp, 'proto')))
+            assert.ok(!fs.existsSync(path.join(fdTmp, 'getter')))
         })
     })
 

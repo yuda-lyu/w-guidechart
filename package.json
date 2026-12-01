@@ -1,9 +1,9 @@
 {
   "name": "w-guidechart",
-  "version": "1.0.33",
+  "version": "1.0.34",
   "main": "dist/w-guidechart.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.90"
+    "wsemi": "^1.9.91"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.33",

@@ -43,13 +43,15 @@
 ## 三、輸入檢測(R-GC-ARG;dspec〈輸入參數之檢測機制〉)
 
 - **R-GC-ARG-01 必給鍵無效即 reject `E_ARG`**,訊息 `invalid <路徑>: must be <種類描述>`,不回顯值;全部檢測先於任何副作用(V17);入口為 async,不同步拋錯(§5.1).
-- **R-GC-ARG-02 選填鍵無效視為未給、改用預設(K3)**;每鍵只讀一次,讀取拋錯即無效(V11);不改寫呼叫端之物件(V9);未宣告之鍵忽略(V7).種類判定本身拋錯(可撤銷之 Proxy、拋錯之 `Symbol.toStringTag`)視為不屬該種類,不讓例外逸出;非預期之例外一律回固定詞彙之 `E_ARG`(`invalid conf: must be readable plain data`).檢測期間不呼叫使用端之方法(`find.arg` 之 `toJSON`、getter 皆不觸發;`find.fn` 之原始碼以 `Function.prototype.toString` 取).
+- **R-GC-ARG-02 選填鍵無效視為未給、改用預設(K3)**;每鍵只讀一次,讀取拋錯即無效(V11);不改寫呼叫端之物件(V9);未宣告之鍵忽略(V7).種類判定本身拋錯(可撤銷之 Proxy、`getPrototypeOf` 陷阱拋錯)視為不屬該種類,不讓例外逸出;非預期之例外一律回固定詞彙之 `E_ARG`(`invalid conf: must be readable plain data`).檢測期間不呼叫使用端之方法(`find.arg` 之 `toJSON`、getter 皆不觸發;`find.fn` 之原始碼以 `Function.prototype.toString` 取).
   - 結構類(A1～A3)之容器以 `Array.isArray` 判定(不以 `Object.prototype.toString`,免被 `Symbol.toStringTag` 冒充),長度至多 100000;空洞讀為 undefined.
   - F1 之判定為 wsemi `isfun`(一般、generator、async 函數;async generator 函數不屬之),與觀察回調之取得(`getTrace`)同一判定.
+  - O1 一般物件之判定為 wsemi `isPlainObj`(單一擁有者;dspec §3.6 O1、§4 V4;排程第 789 項起):只看原型(`Object.prototype`、`null`,或他 realm 之原生 Object 原型),不讀 `Symbol.toStringTag`(故檢測 `conf` 與 `find.arg` 時不呼叫使用端定義於該鍵之存取器),判型拋錯回 false.站點全集 9 處(`src/parseConf.mjs` 之 `kObj`、`sub`、`parseStyle` 之 shadow、`parseFind`、`opt`、`conf`、`views[i]`、`regions[j]`、`snapArg`);盤點:`git grep -n "isPlainObj(" src/parseConf.mjs`(去 import 與註解行須 9)、`git grep -n "isobj" src/parseConf.mjs`(須 0).
+    - 變更紀錄(2026-12-01,第 789 項;自寫之 `isPlain`〔`isobj` 讀 `Object.prototype.toString` 再比原型〕刪除,原則 14 不留相容):①`Symbol.toStringTag` 偽稱他種類或其存取器拋錯之一般物件,由無效改為有效(`conf` 由 `E_ARG invalid conf: must be a plain object` 改為正常解析;選填者由預設改為採用);②他 realm 之一般物件由無效改為有效;③包裝一般物件而 `get` 陷阱拋錯之 Proxy 作 `conf`,由 `invalid conf: must be a plain object` 改為讀第一個必給鍵時之 `invalid conf.dirWork: must be a non-empty path string without NUL`(仍為 E_ARG、無副作用);④`arguments` 物件與模組命名空間物件(原型為 `Object.prototype` 或 `null`)由無效改為一般物件,其下之鍵照宣告表檢測;⑤`find.arg` 之 `Symbol.toStringTag` 為存取器時,檢測不再呼叫之(舊版呼叫 1 次,與本條「檢測期間不呼叫使用端之方法」不符).陣列、Date、Map、類別實例、函數、以類別實例為原型者、已撤銷之 Proxy、`getPrototypeOf` 陷阱拋錯之 Proxy 仍無效,結果不變.錯誤與警告之訊息字串皆未改.
 - **R-GC-ARG-03 `opt.debug`**:為 true 時警告被改用預設之鍵,經 `opt.funLog('warn', { msg })` 或 `console.warn`;訊息不含值;同一次呼叫內每則只一次(本入口每批呼叫一次,不設行程層之去重——刻意不套 K3 之「每個行程只警告一次」,因其目的為逐筆呼叫之判斷函數不洗版).reject 前之警告亦交 `funLog`.
 - **R-GC-ARG-04 數字字串轉為數值後使用(K4)**:以 wsemi `isenum`／`iseint` 判定,`Number(String(v).trim())` 轉換.
-- **R-GC-ARG-05 暫行手寫宣告表(主控裁定 D-3,待辦)**:以 wsemi 公開之判斷函數(`isobj`、`isestr`、`isfun`、`isbol`、`isenum`、`iseint`)與 `Array.isArray` 逐鍵宣告於 `src/parseConf.mjs`,不引用 wsemi 內部之 `_optVal`;**wsemi 之公開 opt 解析函數上線後改用之**,屆時本表之語意不變.
-- 盤點:`git grep -n "req(\|opt1(\|sub(" src/parseConf.mjs`(宣告點全集);`git grep -n "wsemi/src/_" src`(須 0).測試:`test/unit-conf.test.mjs`(必給 54 案經公開入口斷言訊息全文與無副作用;另 2 案 E_VIEW_NOT_FOUND 與不同步拋錯;選填 71 案;V9 1 案;debug 3 案;style、layout 每鍵之逐鍵接線 32 案〔無效值改用預設並警告恰一則、有效值採用〕;外審補案 9 案〔偽陣列、空洞、可撤銷之 Proxy、拋錯之 toStringTag、F1、XML 字元、find.arg 之核對鍵、toJSON 不被呼叫、find.arg 之 K3〕;合計 172).
+- **R-GC-ARG-05 暫行手寫宣告表(主控裁定 D-3,待辦)**:以 wsemi 公開之判斷函數(`isPlainObj`、`isestr`、`isfun`、`isbol`、`isenum`、`iseint`)與 `Array.isArray` 逐鍵宣告於 `src/parseConf.mjs`,不引用 wsemi 內部之 `_optVal`;**wsemi 之公開 opt 解析函數上線後改用之**,屆時本表之語意不變.
+- 盤點:`git grep -n "req(\|opt1(\|sub(" src/parseConf.mjs`(宣告點全集);`git grep -n "wsemi/src/_" src`(須 0).測試:`test/unit-conf.test.mjs`(必給 54 案經公開入口斷言訊息全文與無副作用;另 2 案 E_VIEW_NOT_FOUND 與不同步拋錯;選填 71 案;V9 1 案;debug 3 案;style、layout 每鍵之逐鍵接線 32 案〔無效值改用預設並警告恰一則、有效值採用〕;外審補案 9 案〔偽陣列、空洞、可撤銷之 Proxy、拋錯之 toStringTag(第 789 項起斷言為仍屬一般物件且存取器未被呼叫)、F1、XML 字元、find.arg 之核對鍵、toJSON 不被呼叫、find.arg 之 K3〕;O1 之判定 5 案〔他 realm、偽標籤與 null 原型、find.arg 之標籤存取器不被呼叫、非一般物件仍無效、Proxy 之兩種陷阱〕;合計 177).變異(2026-12-01):9 處 `isPlainObj` 呼叫點逐一改回舊判定,9/9 皆有案轉紅(腳本為本輪暫存,未入庫).
 
 ### 宣告表
 
@@ -57,7 +59,7 @@
 
 | 路徑 | 種類 | 必給 | 預設 | 備註 |
 |---|---|---|---|---|
-| `conf` | O1(原型為 Object 或 null) | 是 | — | |
+| `conf` | O1(原型為 Object 或 null,含他 realm 之原生 Object 原型;wsemi `isPlainObj`,不讀 `Symbol.toStringTag`;表內各 O1 同此) | 是 | — | |
 | `conf.dirWork` | S4 路徑(S1,不含 NUL,≤4096) | 是 | — | `path.resolve`(cwd 相對) |
 | `conf.dirPng` | S4 路徑 | 否 | `<dirWork>/png` | |
 | `conf.env` | O1 | 是 | — | |

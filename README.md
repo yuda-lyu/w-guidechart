@@ -87,6 +87,7 @@ if (res.some((r) => r.issues.length > 0)) {
 ## 輸入之檢測
 - 全部輸入先檢完才建資料夾與起瀏覽器;必給鍵(`dirWork`、`env.launchBrowser`、`views[].name`、`open`、`regions`、`label`、`find`)無效即 reject `E_ARG`,訊息只帶路徑索引,不回顯值。
 - 選填鍵(`style`、`layout`、`capture`、功能區之覆寫、`opt` 各鍵)無效時視為未給、改用預設;`opt.debug` 為 true 時經 `funLog('warn', { msg })` 或 `console.warn` 警告(不含值)。數字類收數字字串並轉為數值後使用。
+- 物件類之輸入(`conf`、`env`、`style`、`shadow`、`layout`、`capture`、`views[]`、`regions[]`、`find`、`anchor`、`opt`,以及 `find.arg` 內之物件)須為一般物件:原型為 `Object.prototype` 或 `null`(含他 realm 之原生 Object 原型),以 wsemi `isPlainObj` 判定,不讀 `Symbol.toStringTag`;陣列、Date、Map、類別實例、函數皆不是一般物件。
 - 顏色只收 `#rgb`、`#rrggbb` 與英文色名;字型名稱不得含引號與 `<>&;\`;標籤與字型只收 XML 容許且非控制字元之碼點(C0／C1 控制字元、U+FFFE／U+FFFF、孤立代理字元皆拒)。
 - `find.arg` 只收可傳入頁面之值:原始值(含 NaN、±Infinity、-0、BigInt)、陣列、一般物件、Date;含存取器、循環參照、函數或其他物件者視為未給。套件以其快照傳入頁面,並以帶型別之快照核對 find 是否已變更(檢測時不呼叫其 `toJSON` 或 getter)。
 - `opt.funLog`、`opt.onTrace` 之拋錯與回傳之 rejection 皆被忽略,不影響流程。

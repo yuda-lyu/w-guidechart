@@ -22,3 +22,9 @@
 3. **把掃描規則寫成測試時,規則的正則與樣本會被自己的掃描命中**:掃描範圍含測試檔本身,故①樣本字串以程式組成(`String.fromCharCode(39)` 組單引號、模板字串內以 `${q}` 隔開 `from` 與 `playwright`);②啟動點正則以兩段字串 `join` 組成;③註解中不寫完整之啟動呼叫字樣.R-PW-ONLY 之匯入掃描含註解(JSDoc 範例一併改),啟動點全集則先去註解(JSDoc 內是使用端之寫法,不是啟動點),兩者範圍不同,不可共用同一份去註解之內容.
 4. **變異驗證接線與掃描**:M1 讓唯一啟動點不經 w-playwright(回傳假瀏覽器)→ `api-wpwWiring` 第一案(替身呼叫 0≠1)與 `unit-pkg` 啟動點全集案轉紅;M2 在 `toolg/gDistRollup.mjs` 加 `playwright-core` 匯入 → `unit-pkg` R-PW-ONLY 案轉紅;兩者還原後以 `git diff -- toolg` 回驗 0 行差異.
 5. **headless shell 與守門**:本套件測試只啟動 headless shell,錯誤密碼次數前後皆 0;`W_PLAYWRIGHT_LOGON_GUARD=1` 之環境下 headless shell 不讀取、不受影響(全套 240 案皆過).`setBrowserTypeForTest` 之替身只作用於同一行程,`mocha --parallel` 每檔一個工作行程,檔間互不干擾.
+
+## 2026-12-01 O1 改用 wsemi isPlainObj(排程第 789 項)
+
+1. **以 `Object.prototype.toString` 判物件者會讀 `Symbol.toStringTag`,即呼叫使用端定義之存取器**:自寫之 `isPlain` 先 `isobj` 再比原型,檢測 `find.arg` 時會呼叫其 `Symbol.toStringTag` getter 1 次,與 R-GC-ARG-02「檢測期間不呼叫使用端之方法」不符,而原有之 toJSON／getter 案未涵蓋此鍵(Symbol 鍵不在 `Object.keys` 內).改用只看原型之 `isPlainObj` 後為 0 次;新案以計數斷言.
+2. **單一判定換用 wsemi 時,依站點全集設計測試並以逐站點變異證接線**:`isPlainObj` 有 9 處呼叫點,寫測試時逐點對照(`parseStyle` 之 shadow 站點須另給他 realm 之 `shadow`,只給 `style` 打不到);他 realm 之 `conf` 以 `vm.runInNewContext` 一次建整份(含 `env`、`views`、`regions`、`find`),一案即涵蓋 5 個站點.9 處逐一改回舊判定(腳本於鏡像根跑 `unit-conf`),9/9 皆有案轉紅.
+3. **wsemi 升版之核對以封閉集比對最省**:以使用端用到之 11 個 wsemi 函數為起點展開相對 import,22 檔於 1.9.90 與 1.9.91 間逐字相同,即可判定升版對既有呼叫無影響;README〈Next release〉列之破壞性變更(寫入類函數、原子寫入、`getOptReader`)本套件皆未使用.

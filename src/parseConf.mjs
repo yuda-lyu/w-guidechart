@@ -1,5 +1,5 @@
 import path from 'path'
-import isobj from 'wsemi/src/isobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
@@ -28,14 +28,8 @@ let safe = (fn) => (v) => {
         return false
     }
 }
-//O1 一般物件: 原型為 Object.prototype 或 null
-let isPlain = safe((v) => {
-    if (!isobj(v)) {
-        return false
-    }
-    let p = Object.getPrototypeOf(v)
-    return p === Object.prototype || p === null
-})
+//O1 一般物件之判定為 wsemi isPlainObj(單一擁有者; dspec §3.6 O1、§4 V4): 只看原型(Object.prototype、null 或他 realm 之原生 Object 原型),
+//  不讀 Symbol.toStringTag(故不呼叫使用端之存取器), 判型拋錯(已撤銷之 Proxy、getPrototypeOf 陷阱拋錯)回 false, 不拋錯
 //A1～A3 之容器: 真陣列(Array.isArray; 不以 Object.prototype.toString 判定, 免被 Symbol.toStringTag 冒充)
 let isArray = safe((v) => Array.isArray(v))
 
@@ -64,7 +58,7 @@ let mk = (desc, fn) => {
     fn.desc = desc
     return fn
 }
-let kObj = mk('a plain object', (v) => (isPlain(v) ? ok(v) : NG))
+let kObj = mk('a plain object', (v) => (isPlainObj(v) ? ok(v) : NG))
 let kStr = mk('a non-empty string', (v) => (typeof v === 'string' && isestr(v) ? ok(v) : NG))
 //F1 之判定為 wsemi isfun(一般、generator、async 函數; async generator 函數不屬之), 與觀察回調之取得(wsemi getTrace)同一判定
 let kFun = mk('a function', (v) => (safe(isfun)(v) ? ok(v) : NG))
@@ -214,7 +208,7 @@ function parseConf(conf, opt) {
         if (r.v === undefined || r.v === null) {
             return null
         }
-        if (!isPlain(r.v)) {
+        if (!isPlainObj(r.v)) {
             warn(p, kObj)
             return null
         }
@@ -254,7 +248,7 @@ function parseConf(conf, opt) {
             st.shadow = null
         }
         else if (r.v !== undefined) {
-            if (!isPlain(r.v)) {
+            if (!isPlainObj(r.v)) {
                 warn(`${p}.shadow`, kNullOr(kObj))
             }
             else {
@@ -282,7 +276,7 @@ function parseConf(conf, opt) {
     //find: sel、at、fn、union 恰給其一; union 遞迴(深度至多 8, 不得自我參照)
     let parseFind = (f, p, depth, stack) => {
         let one = 'a find object with exactly one of sel, at, fn, union'
-        if (!isPlain(f)) {
+        if (!isPlainObj(f)) {
             throw argErr(p, one)
         }
         if (depth > 8 || stack.includes(f)) {
@@ -342,7 +336,7 @@ function parseConf(conf, opt) {
     let o = { capture: false, debug: false, names: null, funLog: null, onTrace: null }
     try {
         //opt(先取 debug)
-        if (opt !== undefined && opt !== null && isPlain(opt)) {
+        if (opt !== undefined && opt !== null && isPlainObj(opt)) {
             debug = opt1(opt, 'debug', kBol, false, 'opt.debug')
             o.debug = debug
             o.funLog = opt1(opt, 'funLog', kFun, null, 'opt.funLog')
@@ -365,7 +359,7 @@ function parseConf(conf, opt) {
         }
 
         //conf
-        if (!isPlain(conf)) {
+        if (!isPlainObj(conf)) {
             throw argErr('conf', kObj.desc)
         }
         let dirWork = path.resolve(req(conf, 'dirWork', kPath, 'conf.dirWork'))
@@ -403,7 +397,7 @@ function parseConf(conf, opt) {
         let seen = new Set()
         let views = vs.map((v, i) => {
             let pv = `conf.views[${i}]`
-            if (!isPlain(v)) {
+            if (!isPlainObj(v)) {
                 throw argErr(pv, kObj.desc)
             }
             let name = req(v, 'name', kName, `${pv}.name`)
@@ -432,7 +426,7 @@ function parseConf(conf, opt) {
             let lay = parseLayout(sub(v, 'layout', `${pv}.layout`), layG, `${pv}.layout`)
             let regions = rs.map((r, j) => {
                 let pr = `${pv}.regions[${j}]`
-                if (!isPlain(r)) {
+                if (!isPlainObj(r)) {
                     throw argErr(pr, kObj.desc)
                 }
                 let label = req(r, 'label', kLabel, `${pr}.label`)
@@ -552,7 +546,7 @@ function snapArg(v) {
             let ms = Date.prototype.getTime.call(x)
             r = { v: new Date(ms), k: `D${ms}` }
         }
-        else if (isPlain(x)) {
+        else if (isPlainObj(x)) {
             let o = {}
             let ks = []
             for (let key of Object.keys(x)) {
