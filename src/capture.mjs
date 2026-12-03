@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import isfun from 'wsemi/src/isfun.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
+import isUsableFun from './isUsableFun.mjs'
 import mkErr from './mkErr.mjs'
 import waitSettle from './waitSettle.mjs'
 import measureInPage from './measureInPage.mjs'
@@ -66,7 +66,7 @@ async function captureView({ browser, cfg, v, trace, log, warn }) {
     catch (err) {
         throw mkErr('E_OPEN', `openPage failed: ${pv}`, err)
     }
-    if (!page || !isfun(page.screenshot) || !isfun(page.evaluate) || !isfun(page.viewportSize)) {
+    if (!page || !isUsableFun(page.screenshot) || !isUsableFun(page.evaluate) || !isUsableFun(page.viewportSize)) {
         throw mkErr('E_OPEN', `openPage must resolve to a page: ${pv}`)
     }
     try {

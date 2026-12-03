@@ -578,6 +578,136 @@ describe('unit-conf', function() {
         })
     })
 
+    //R-GC-ARG-07: 本套件之函數皆以「呼叫後 await」使用; async generator 函數(呼叫只回傳產生器物件, 函式體不執行)與
+    //  讀取即拋錯之函數(已撤銷之函數 Proxy、陷阱或標籤讀取拋錯者; dspec §4 V11)不屬之。必給鍵 → E_ARG, 選填鍵 → 視為未給(dspec §4 V5、§11 K3)
+    //  斷言之實際值可能不可讀, 一律 assert.ok 加固定訊息(失敗時不對該值做 inspect)
+    describe('R-GC-ARG-07 函數之判定: 7 個函數鍵 × 各類函數', function() {
+        let revoked = (f) => {
+            let r = Proxy.revocable(f, {})
+            r.revoke()
+            return r.proxy
+        }
+        let thr = () => {
+            throw new Error('trap secret')
+        }
+        let bads = [
+            ['async generator 函數', async function * () {}],
+            ['async generator 之 bound', async function * () {}.bind(null)], // eslint-disable-line no-extra-bind
+            ['async generator 之 Proxy', new Proxy(async function * () {}, {})],
+            ['他 realm 之 async generator', vm.runInNewContext('(async function * () {})')],
+            ['已撤銷之函數 Proxy', revoked(() => {})],
+            ['已撤銷之 async generator Proxy', revoked(async function * () {})],
+            ['標籤讀取拋錯之函數', Object.defineProperty(() => {}, Symbol.toStringTag, { get: thr })],
+            ['has 陷阱拋錯之函數 Proxy', new Proxy(() => {}, { has: thr })],
+            ['get 陷阱拋錯之函數 Proxy', new Proxy(() => {}, { get: thr })],
+            ['描述子陷阱拋錯之 async 函數 Proxy(原型鏈帶標籤)', new Proxy(async () => {}, { getOwnPropertyDescriptor: thr })],
+            ['偽稱 [object Function] 之非函數物件', Object.defineProperty({}, Symbol.toStringTag, { value: 'Function' })],
+        ]
+        let goods = [
+            ['一般函數', function () {}],
+            ['箭頭函數', () => {}],
+            ['async 函數', async () => {}],
+            ['generator 函數', function * () {}],
+            ['bound 函數', (() => {}).bind(null)], // eslint-disable-line no-extra-bind
+            ['函數之 Proxy(未撤銷)', new Proxy(() => {}, {})],
+            ['class', class {}],
+            ['他 realm 之函數', vm.runInNewContext('(function () {})')],
+            ['帶不可寫偽標籤之函數(F1 以 typeof 判)', Object.defineProperty(() => {}, Symbol.toStringTag, { value: 'Object' })],
+        ]
+        let set = {
+            'conf.env.launchBrowser': (c, v) => {
+                c.env.launchBrowser = v
+            },
+            'conf.views[0].open': (c, v) => {
+                c.views[0].open = v
+            },
+            'conf.views[0].regions[0].find.fn': (c, v) => {
+                c.views[0].regions[0].find = { fn: v }
+            },
+            'conf.env.openPage': (c, v) => {
+                c.env.openPage = v
+            },
+            'conf.env.afterCapture': (c, v) => {
+                c.env.afterCapture = v
+            },
+        }
+        let got = {
+            'conf.env.launchBrowser': (P) => P.cfg.env.launchBrowser,
+            'conf.views[0].open': (P) => P.cfg.views[0].open,
+            'conf.views[0].regions[0].find.fn': (P) => r0(P).find.fn,
+            'conf.env.openPage': (P) => P.cfg.env.openPage,
+            'conf.env.afterCapture': (P) => P.cfg.env.afterCapture,
+            'opt.funLog': (P) => P.o.funLog,
+            'opt.onTrace': (P) => P.o.onTrace,
+        }
+        let required = ['conf.env.launchBrowser', 'conf.views[0].open', 'conf.views[0].regions[0].find.fn']
+        let optional = ['conf.env.openPage', 'conf.env.afterCapture', 'opt.funLog', 'opt.onTrace']
+        let parse = (p, v) => {
+            if (p.startsWith('opt.')) {
+                return pc(null, { debug: true, [p.slice(4)]: v })
+            }
+            return pc((c) => set[p](c, v), { debug: true })
+        }
+
+        required.forEach((p) => {
+            it(`必給 ${p}: 不屬函數者經公開入口 reject E_ARG, 無任何副作用`, async function() {
+                for (let [k, [tag, v]] of bads.entries()) {
+                    let s = spy()
+                    let dirWork = path.join(fdTmp, `fun${required.indexOf(p)}-${k}`)
+                    let c = base(dirWork, s.launchBrowser)
+                    set[p](c, v)
+                    let err = await WGuidechart(c, { capture: true }).then(() => null, (e) => e)
+                    assert.ok(err, `${tag}: must reject`)
+                    assert.ok(err.code === 'E_ARG', `${tag}: code ${err.code}`)
+                    assert.ok(err.message === `invalid ${p}: must be a function`, `${tag}: ${err.message}`)
+                    assert.ok(s.st.n === 0 && !fs.existsSync(dirWork), `${tag}: 不得起瀏覽器、不得建資料夾`)
+                }
+            })
+        })
+
+        optional.forEach((p) => {
+            it(`選填 ${p}: 不屬函數者視為未給(null), debug 警告恰一則`, function() {
+                for (let [tag, v] of bads) {
+                    let P = parse(p, v)
+                    assert.ok(P.err === null, `${tag}: must not reject`)
+                    assert.ok(got[p](P) === null, `${tag}: must be treated as not given`)
+                    assert.ok(P.warns.length === 1 && P.warns[0] === `[w-guidechart] invalid ${p}: must be a function, using the default`, `${tag}: ${P.warns.join(' | ')}`)
+                }
+            })
+        })
+
+        it('屬函數者(含 generator、bound、Proxy、他 realm、帶偽標籤之函數)於 7 個函數鍵皆原樣採用', function() {
+            for (let p of [...required, ...optional]) {
+                for (let [tag, v] of goods) {
+                    let P = parse(p, v)
+                    assert.ok(P.err === null, `${p} ${tag}: must not reject`)
+                    assert.ok(got[p](P) === v, `${p} ${tag}: must be used as given`)
+                    assert.ok(P.warns.length === 0, `${p} ${tag}: ${P.warns.join(' | ')}`)
+                }
+            }
+        })
+
+        it('opt.funLog 為 async generator 函數時視為未給: 不呼叫它, 警告改經 console.warn(否則警告靜默丟失)', async function() {
+            let got = []
+            let n = 0
+            let funLog = async function * (label, info, count = n++) {} //參數預設值於每次呼叫時求值(函式體則不執行), 以此計呼叫次數
+            let w0 = console.warn
+            console.warn = (m) => got.push(m)
+            try {
+                let c = base(path.join(fdTmp, 'funlog-ag'), spy().launchBrowser)
+                c.layout = { ext: 'x' }
+                delete c.views
+                await WGuidechart(c, { debug: true, funLog }).catch(() => {})
+            }
+            finally {
+                console.warn = w0
+            }
+            assert.ok(got.includes('[w-guidechart] invalid opt.funLog: must be a function, using the default'), got.join(' | '))
+            assert.ok(got.includes('[w-guidechart] invalid conf.layout.ext: must be a non-negative number up to 10000, using the default'), got.join(' | '))
+            assert.ok(n === 0)
+        })
+    })
+
     describe('R-GC-ARG-02 宣告表之逐鍵接線: style、layout 每鍵之無效值改用預設、有效值採用(含 debug 警告恰一則)', function() {
         let all = [
             ...Object.keys(defaultStyle).filter((k) => k !== 'shadow').map((k) => ['style', k, defaultStyle[k]]),
@@ -667,7 +797,7 @@ describe('unit-conf', function() {
             assert.strictEqual(P.cfg.env.afterCapture, null)
         })
 
-        it('F1 之判定同 wsemi isfun: async generator 函數作 onTrace → 預設 null; async 函數作 open 有效', function() {
+        it('R-GC-ARG-07 之簡例: async generator 函數作 onTrace → 預設 null; async 函數作 open 有效', function() {
             let P = pc((c) => {
                 c.views[0].open = async () => {}
             }, { onTrace: async function * () {} })

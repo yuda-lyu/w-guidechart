@@ -121,6 +121,111 @@ describe('unit-capture', function() {
         }
     })
 
+    //R-GC-ARG-07: 瀏覽器(newPage、close)與頁面(screenshot、evaluate、viewportSize)之方法亦以 isUsableFun 判定
+    //  不屬之者: async generator 函數(close 之函式體不執行即不關閉瀏覽器)、已撤銷之函數 Proxy(呼叫即拋 TypeError)、讀取標籤即拋錯之函數
+    let revoked = (f) => {
+        let r = Proxy.revocable(f, {})
+        r.revoke()
+        return r.proxy
+    }
+    //async generator 之呼叫次數以參數預設值計(呼叫時求值; 函式體不執行, 無法在內計數)
+    let NOT_FUN = (called) => [
+        ['async generator', async function * (a, b, c, n = called.n++) {}],
+        ['已撤銷之函數 Proxy', revoked(() => {})],
+        ['標籤讀取拋錯之函數', Object.defineProperty(() => {}, Symbol.toStringTag, {
+            get: () => {
+                throw new Error('tag secret')
+            }
+        })],
+    ]
+
+    //取景一圖(無功能區); 回 { err, opened, closed }; mut 改寫替身之瀏覽器與頁面
+    let runStub = async (name, mut) => {
+        let st = { closed: 0, opened: 0 }
+        let page = {
+            evaluate: async () => true,
+            screenshot: async () => pngHead(),
+            viewportSize: () => ({ width: W, height: H }),
+            mouse: { move: async () => {} },
+            context: () => ({ close: async () => {} }),
+        }
+        let browser = {
+            newPage: async () => page,
+            close: async () => {
+                st.closed++
+            },
+        }
+        if (mut) {
+            mut(browser, page)
+        }
+        let conf = {
+            dirWork: path.join(fdTmp, name),
+            env: { launchBrowser: () => browser },
+            capture: { settle: 'fonts' },
+            views: [{
+                name: 'a',
+                open: () => {
+                    st.opened++
+                },
+                regions: [],
+            }],
+        }
+        let err = await WGuidechart(conf, { capture: true }).then(() => null, (e) => e)
+        return { err, st }
+    }
+
+    //通過判定之正向證據: 取景執行過 view.open, 走到繪製(替身無 setContent → E_BROWSER rendering failed)
+    let PASSED_STUB = 'rendering failed: conf.views[0]'
+
+    it('R-GC-ARG-07 替身之方法皆屬函數(原樣、bound、Proxy 包裝)→ 通過判定, 走到繪製(對照組)', async function() {
+        let wraps = [
+            (f) => f,
+            (f) => f.bind(null),
+            (f) => new Proxy(f, {}),
+        ]
+        for (let [k, wrap] of wraps.entries()) {
+            let r = await runStub(`ok${k}`, (browser, page) => {
+                browser.newPage = wrap(browser.newPage)
+                browser.close = wrap(browser.close)
+                page.screenshot = wrap(page.screenshot)
+                page.evaluate = wrap(page.evaluate)
+                page.viewportSize = wrap(page.viewportSize)
+            })
+            assert.ok(r.err && r.err.code === 'E_BROWSER' && r.err.message === PASSED_STUB, `wrap ${k}: ${r.err && r.err.message}`)
+            assert.ok(r.st.opened === 1 && r.st.closed === 1, `wrap ${k}: ${JSON.stringify(r.st)}`)
+        }
+    })
+
+    for (let [m, closedWant] of [['newPage', 1], ['close', 0]]) {
+        it(`R-GC-ARG-07 launchBrowser 回傳之 ${m} 不屬函數 → E_BROWSER, 不呼叫它、不取景${closedWant ? ', 仍呼叫 close' : ''}`, async function() {
+            let called = { n: 0 }
+            for (let [k, [tag, v]] of NOT_FUN(called).entries()) {
+                let r = await runStub(`${m}${k}`, (browser) => {
+                    browser[m] = v
+                })
+                assert.ok(r.err, `${tag}: must reject`)
+                assert.ok(r.err.code === 'E_BROWSER', `${tag}: code ${r.err.code}`)
+                assert.ok(r.err.message === 'conf.env.launchBrowser must resolve to a browser with newPage and close', `${tag}: ${r.err.message}`)
+                assert.ok(r.st.opened === 0 && r.st.closed === closedWant && called.n === 0, `${tag}: ${JSON.stringify(r.st)} called ${called.n}`)
+            }
+        })
+    }
+
+    for (let m of ['screenshot', 'evaluate', 'viewportSize']) {
+        it(`R-GC-ARG-07 openPage 回傳之 page.${m} 不屬函數 → E_OPEN, 不呼叫它、不執行 view.open, 瀏覽器恰關閉一次`, async function() {
+            let called = { n: 0 }
+            for (let [k, [tag, v]] of NOT_FUN(called).entries()) {
+                let r = await runStub(`${m}${k}`, (browser, page) => {
+                    page[m] = v
+                })
+                assert.ok(r.err, `${tag}: must reject`)
+                assert.ok(r.err.code === 'E_OPEN', `${tag}: code ${r.err.code}`)
+                assert.ok(r.err.message === 'openPage must resolve to a page: conf.views[0]', `${tag}: ${r.err.message}`)
+                assert.ok(r.st.opened === 0 && r.st.closed === 1 && called.n === 0, `${tag}: ${JSON.stringify(r.st)} called ${called.n}`)
+            }
+        })
+    }
+
     it('find.fn 之回傳為陣列、Map、函數 → E_BOX_NOT_FOUND', async function() {
         let rets = [[10, 10, 200, 100], new Map([['x1', 10]]), () => 1]
         for (let [k, ret] of rets.entries()) {

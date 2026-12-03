@@ -3,10 +3,10 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import isfun from 'wsemi/src/isfun.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
+import isUsableFun from './isUsableFun.mjs'
 import mkErr from './mkErr.mjs'
 import { defaultStyle, defaultLayout } from './defaults.mjs'
 
@@ -69,8 +69,9 @@ let mk = (desc, fn) => {
 }
 let kObj = mk('a plain object', (v) => (isPlainObj(v) ? ok(v) : NG))
 let kStr = mk('a non-empty string', (v) => (typeof v === 'string' && isestr(v) ? ok(v) : NG))
-//F1 之判定為 wsemi isfun(一般、generator、async 函數; async generator 函數不屬之), 與觀察回調之取得(wsemi getTrace)同一判定
-let kFun = mk('a function', (v) => (safe(isfun)(v) ? ok(v) : NG))
+//函數類之判定為 isUsableFun(R-GC-ARG-07): 可讀之函數(含 generator、async 函數); 已撤銷之函數 Proxy 與 async generator 函數不屬之;
+//  觀察回調亦先經此判定, 再交 wsemi getTrace
+let kFun = mk('a function', (v) => (isUsableFun(v) ? ok(v) : NG))
 let kBol = mk('a boolean', (v) => (typeof v === 'boolean' && isbol(v) ? ok(v) : NG))
 let kNum = (desc, o) => mk(desc, (v) => ((typeof v === 'number' || typeof v === 'string') && isenum(v, o) ? ok(toNum(v)) : NG))
 let kInt = (desc, o) => mk(desc, (v) => ((typeof v === 'number' || typeof v === 'string') && iseint(v, o) ? ok(toNum(v)) : NG))

@@ -93,6 +93,7 @@ if (res.some((r) => r.issues.length > 0)) {
 - 物件類之輸入(`conf`、`env`、`style`、`shadow`、`layout`、`capture`、`views[]`、`regions[]`、`find`、`anchor`、`opt`,以及 `find.arg` 內之物件)須為一般物件:原型為 `Object.prototype` 或 `null`(含他 realm 之原生 Object 原型),以 wsemi `isPlainObj` 判定,不讀 `Symbol.toStringTag`;陣列、Date、Map、類別實例、函數皆不是一般物件。
 - 顏色只收 `#rgb`、`#rrggbb` 與英文色名;字型名稱不得含引號與 `<>&;\`;標籤與字型只收 XML 容許且非控制字元之碼點(C0／C1 控制字元、U+FFFE／U+FFFF、孤立代理字元皆拒)。
 - `find.arg` 只收可傳入頁面之值:原始值(含 NaN、±Infinity、-0、BigInt)、陣列、一般物件、Date;含存取器、循環參照、函數或其他物件者視為未給。套件以其快照傳入頁面,並以帶型別之快照核對 find 是否已變更(檢測時不呼叫其 `toJSON` 或 getter)。
+- 函數類之輸入(`env.launchBrowser`、`views[].open`、`find.fn`、`env.openPage`、`env.afterCapture`、`opt.funLog`、`opt.onTrace`)與注入之瀏覽器、頁面之方法(`newPage`、`close`、`screenshot`、`evaluate`、`viewportSize`):**async generator 函數**(呼叫只回傳產生器物件,函式體不執行)與**讀取即拋錯之函數**(已撤銷之函數 Proxy 等)雖 `typeof` 為 `'function'`,皆不視為函數——必給鍵 reject `E_ARG`,選填鍵視為未給(`opt.debug` 時警告),瀏覽器之方法 reject `E_BROWSER`,頁面之方法 reject `E_OPEN`。`function*` 視為函數,惟其呼叫同樣不執行函式體,勿用作回呼。
 - `opt.funLog`、`opt.onTrace` 之拋錯與回傳之 rejection 皆被忽略,不影響流程。
 
 ## 輸出
@@ -122,6 +123,7 @@ if (res.some((r) => r.issues.length > 0)) {
 - **Proxy 之讀法**:以 `getOwnPropertyDescriptor` 取值,不經 `get` 陷阱;只以 `get` 陷阱提供而目標無該自有屬性之鍵不再讀到(視為未給),`get` 陷阱拋錯之 Proxy 不再使各鍵無效,`getOwnPropertyDescriptor` 陷阱拋錯者該鍵為讀取拋錯(必給鍵 `E_ARG`,選填鍵改用預設)。
 - **每鍵只取一次**:同一物件被多處引用(如同一個 `style` 物件同時給 `conf.style` 與 `views[i].style`)時,其存取器只被呼叫一次,各處採用同一值;另 `conf` 內各物件之 `debug`(恰為 true 時再加 `funLog`)會被讀取一次,其值不使用。
 - **find.fn 之回傳**:須為一般物件(wsemi `isPlainObj`)。注入之非 Playwright 頁面替身回傳類別實例(或以之為原型者)時,由接受改為 reject `E_BOX_NOT_FOUND`;`Symbol.toStringTag` 偽稱他種類之一般物件由 `E_BOX_NOT_FOUND` 改為接受。經 Playwright 之序列化回傳不受影響。
+- **函數之判定改以 `typeof` 為底**(隨 wsemi 1.9.96):async generator 函數與已撤銷之函數 Proxy 之處置不變(不視為函數)。只有刻意改寫 `Symbol.toStringTag` 或寫入類陷阱者處置改變:偽稱 `[object Function]` 之非函數物件、帶可寫偽標籤 `AsyncGeneratorFunction` 之函數,由有效改為無效;帶不可寫之他種偽標籤之函數、只有 `set`／`deleteProperty` 陷阱拋錯而原型鏈帶該標籤之函數 Proxy,由無效改為有效。
 
 ## 已知限制
 - 字寬以繪製時之瀏覽器量測,字型不在時以替代字型量測並列注意 `FONT_FALLBACK`;以 Inkscape 開啟 svg 時之字寬可能不同。
