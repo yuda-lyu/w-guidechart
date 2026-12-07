@@ -8,8 +8,24 @@ A tool for guide charts: on a screenshot of a web page, it frames each functiona
 [![npm download](https://img.shields.io/npm/dm/w-guidechart.svg)](https://npmjs.org/package/w-guidechart) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-guidechart.svg)](https://www.jsdelivr.com/package/npm/w-guidechart)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-guidechart/global.html).
+## 定位
+於網頁截圖以紅框、引線與文字繪製功能指引圖之工具
+
+## 何時用 / 不適用
+- 適用:報告或手冊要以一張圖概覽某畫面之各功能區
+- 適用:依設定檔對多個畫面取景並自動排版標籤,畫面改版後可重產
+- 適用:輸出 SVG(可再手動微調)與 PNG
+- 不適用:只要把 HTML 轉成圖片請用 `w-html2png`
+- 不適用:流程圖請用 `w-flowchart`
+
+## API 一覽
+<!-- wpt:api:start files=WGuidechart.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WGuidechart | conf, conf.dirWork, [conf.dirPng], conf.env, conf.env.launchBrowser, [conf.env.openPage], [conf.env.helpers], [conf.env.afterCapture], [conf.style], [conf.layout], [conf.capture], [conf.capture.mousePark], [conf.capture.settle], [conf.capture.settleMs], conf.views, conf.views[].name, conf.views[].open, conf.views[].regions, [conf.views[].crop], [opt], [opt.capture], [opt.names], [opt.debug], [opt.funLog], [opt.onTrace] | 功能指引圖之取景、排版與繪製: 於網頁畫面之截圖上, 以紅框圈選各功能區, 以雙段灰色引線(斜線＋水平線)指至四周, 並於水平線上方寫功能文字 |
+
+<!-- wpt:api:end -->
 
 ## Core
 > 功能指引圖之取景、排版與繪製:於網頁畫面之截圖上,以紅框圈選各功能區,以雙段灰色引線(斜線＋水平線)指至四周,並於水平線上方寫功能文字。輸出 svg(內嵌截圖並加陰影,可再以 Inkscape 微調)、png,以及各標籤之排版結果(可照抄為覆寫值)。
@@ -62,6 +78,36 @@ if (res.some((r) => r.issues.length > 0)) {
 }
 ```
 
+## 用法
+瀏覽器由使用端注入(`conf.env.launchBrowser`);下例以 `page.setContent` 代替實際系統畫面,完整設定見〈設定檔格式〉。
+```alias
+import wpw from 'w-playwright' //使用端自備(npm i w-playwright)
+import WGuidechart from 'w-guidechart'
+
+//前置條件: 已執行過await wpw.ensureChromium()取得受管無頭瀏覽器
+let html = '<div style="display:flex; gap:40px; padding:20px;">' +
+    '<div id="menu" style="width:200px; height:400px; background:#e3e7ee;">選單</div>' +
+    '<div id="list" style="flex:1; height:400px; background:#f5f6f8;">清單</div>' +
+    '</div>'
+
+let conf = {
+    dirWork: './guide-work', //截圖、排版資料、svg與png置於其下
+    env: { launchBrowser: () => wpw.launchChromium() },
+    views: [{
+        name: 'demo',
+        open: (page) => page.setContent(html), //實際使用時改為page.goto到要取景之畫面
+        regions: [
+            { label: '選單', find: { sel: '#menu', mode: 'box' } },
+            { label: '清單', find: { sel: '#list', mode: 'box' } },
+        ],
+    }],
+}
+
+let res = await WGuidechart(conf, { capture: true }) //capture: 先取景再繪製
+console.log(res.map((r) => r.name), res[0].issues.length)
+// => [ 'demo' ] 0
+```
+
 ## 設定檔格式
 
 ```alias
@@ -112,6 +158,12 @@ if (res.some((r) => r.issues.length > 0)) {
 ## 信任邊界
 `conf` 是程式碼。`env.launchBrowser`、`env.openPage`、`views[].open`、`env.afterCapture` 以使用端之權限於 Node 執行;`find.fn` 於被截圖之頁面內執行(經 Playwright 之 `page.evaluate` 序列化,須自足,參數經 `find.arg` 傳入,不可引用外部變數)。套件不從資料檔或網路取得任何會被執行之內容,不動態執行字串;讀回之資料檔先驗其格式,截圖路徑由圖名推得。
 
+## 已知限制
+- 字寬以繪製時之瀏覽器量測,字型不在時以替代字型量測並列注意 `FONT_FALLBACK`;以 Inkscape 開啟 svg 時之字寬可能不同。
+- 頁面之 `deviceScaleFactor` 須為 1(截圖與視窗尺寸不同即 reject)。截圖帶 ICC 時裁切會轉色;以 Chromium 為準。
+- 每圖功能區建議 ≤10(4 層上限;實測 Node 端之排版於合成案 n=6～16 約 0.1～1.0 秒,不隨 n 單調增加;n≥12 之合成案會有排不下之問題)。
+- 只在 Windows 11 實跑,未驗證非 Windows。
+
 ## Breaking changes
 只列無效或非常態輸入之處置改變;有效輸入(一般物件之自有資料屬性)之行為與輸出不變。
 - **conf.dirPng 給了而無效即拒**:非字串、空字串、含 NUL、超過 4096 字元或讀取拋錯者,由「改用預設 `<dirWork>/png`(`opt.debug` 時警告)」改為 reject `E_ARG`(訊息見下條),先於建資料夾與起瀏覽器;`null` 仍為未給。
@@ -125,8 +177,5 @@ if (res.some((r) => r.issues.length > 0)) {
 - **find.fn 之回傳**:須為一般物件(wsemi `isPlainObj`)。注入之非 Playwright 頁面替身回傳類別實例(或以之為原型者)時,由接受改為 reject `E_BOX_NOT_FOUND`;`Symbol.toStringTag` 偽稱他種類之一般物件由 `E_BOX_NOT_FOUND` 改為接受。經 Playwright 之序列化回傳不受影響。
 - **函數之判定改以 `typeof` 為底**(隨 wsemi 1.9.96):async generator 函數與已撤銷之函數 Proxy 之處置不變(不視為函數)。只有刻意改寫 `Symbol.toStringTag` 或寫入類陷阱者處置改變:偽稱 `[object Function]` 之非函數物件、帶可寫偽標籤 `AsyncGeneratorFunction` 之函數,由有效改為無效;帶不可寫之他種偽標籤之函數、只有 `set`／`deleteProperty` 陷阱拋錯而原型鏈帶該標籤之函數 Proxy,由無效改為有效。
 
-## 已知限制
-- 字寬以繪製時之瀏覽器量測,字型不在時以替代字型量測並列注意 `FONT_FALLBACK`;以 Inkscape 開啟 svg 時之字寬可能不同。
-- 頁面之 `deviceScaleFactor` 須為 1(截圖與視窗尺寸不同即 reject)。截圖帶 ICC 時裁切會轉色;以 Chromium 為準。
-- 每圖功能區建議 ≤10(4 層上限;實測 Node 端之排版於合成案 n=6～16 約 0.1～1.0 秒,不隨 n 單調增加;n≥12 之合成案會有排不下之問題)。
-- 只在 Windows 11 實跑,未驗證非 Windows。
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-guidechart/global.html).
