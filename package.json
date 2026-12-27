@@ -1,14 +1,14 @@
 {
   "name": "w-guidechart",
-  "version": "1.0.58",
+  "version": "1.0.59",
   "description": "於網頁截圖以紅框、引線與文字繪製功能指引圖之工具",
   "main": "dist/w-guidechart.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.128"
+    "wsemi": "^1.9.129"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.43",
-    "w-playwright": "^1.0.18"
+    "w-package-tools": "^1.1.45",
+    "w-playwright": "^1.0.19"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
