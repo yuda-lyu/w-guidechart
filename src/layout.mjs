@@ -6,11 +6,11 @@
 //  W0、H0: 截圖(裁切後)之寬高
 //  regions[k]: { label, box: {x1,y1,x2,y2}(截圖座標), 以及各功能區之覆寫(皆可省略, 省略即自動):
 //    side: 'top' | 'bottom' | 'left' | 'right' 強制側別(自動: 一律優先排上方, 上方過擠才換至下方; 不排左右側)
-//    ax: 引線起點沿框緣之偏好比例(0～1, 預設 0.5)
+//    ax: 引線起點沿框緣之偏好比例(0～1, 預設 0.5; 左右側為該側框緣之起點, 給了 anchor 時不用)
 //    anchor: { edge: 'top' | 'bottom' | 'left' | 'right', at: 0～1 } 強制引線起點
-//    tier: 強制所在之層(0 為最靠近截圖之層)
-//    x: 強制水平線之左端(截圖座標) | dx: 自動位置再位移之像素
-//    join: 'l' | 'r' | 'auto' 覆寫全域之 join }
+//    tier: 強制所在之層(0 為最靠近截圖之層; 左右側只有 1 層, 給 1 以上者無作用而列為注意)
+//    x: 強制水平線之左端(截圖座標) | dx: 自動位置再位移之像素(給了 x 時不用)
+//    join: 'l' | 'r' | 'auto' 覆寫全域之 join(左右側固定接於靠截圖之端, 指定另一端者無作用而列為注意) }
 //  widths: 各標籤文字之寬(像素, 已取整), 為 Map 或以標籤為鍵之物件
 //  st、lay: 已檢測並合併預設之樣式與排版設定
 //灰線原則上不穿過他框; 無法自動排入者才允許穿過, 列於 notes
@@ -130,11 +130,12 @@ function layout(inp) {
         }
         return list
     }
+    //引線是否穿入自身之框
+    let hitSelf = (i, p, q) => segHitRect(p, q, grow(frames[i], -3))
     //引線 A→P 之評估: 不穿入自身之框、不過於平躺者才可用; 回傳 { k 穿過他框數, cost } 或 null
     //  cross 為 false 時須不穿過他框(外擴 m); 為 true 時允許穿過, 每框加罰 crossPen
     let linkEval = (i, c, P, m, cross) => {
-        let o = frames[i]
-        if (segHitRect(c.A, P, { x1: o.x1 + 3, y1: o.y1 + 3, x2: o.x2 - 3, y2: o.y2 - 3 })) {
+        if (hitSelf(i, c.A, P)) {
             return null
         }
         if (Math.abs(P.x - c.A.x) > lay.maxSlope * Math.abs(P.y - c.A.y)) {
@@ -170,10 +171,14 @@ function layout(inp) {
     //各側之探測: 先找不穿過他框者, 無則允許穿過他框(取穿過少且短者)
     let probeAny = (i, S) => probe(i, S, false) || probe(i, S, true)
 
+    let noPath = (i, keys) => item('NO_PATH', `「${regions[i].label}」之引線無可用之路徑(過於平躺或須穿入自身之框), 請以 ${keys} 調整`, [i])
+
     //二、側別: 一律優先排上方(不穿過他框者優先, 無則穿過他框亦排上方); 上方到不了者才排下方; 左右側只在 side 強制時
+    //  上下方皆到不了者於此回報一次(noWay), 其後排層時不再重複回報, 亦不因它改排法
+    let noWay = new Set()
     let info = regions.map((r, i) => {
         if (r.side === 'left' || r.side === 'right') {
-            return { side: r.side, at: r.anchor ? r.anchor.at : 0.5 }
+            return { side: r.side, edge: r.anchor ? r.anchor.edge : r.side, at: r.anchor ? r.anchor.at : (r.ax ?? 0.5) }
         }
         let pt = r.side === 'bottom' ? null : probeAny(i, 'top')
         let pb = r.side === 'top' ? null : probeAny(i, 'bottom')
@@ -183,7 +188,8 @@ function layout(inp) {
         if (pb) {
             return { side: 'bottom', ...pb, pt, pb }
         }
-        issues.push(item('NO_PATH', `「${r.label}」之引線無可用之路徑(過於平躺或須穿入自身之框), 請以 anchor、side 調整`, [i]))
+        issues.push(noPath(i, 'anchor、side'))
+        noWay.add(i)
         let A = anchorOf(i, 'top', r.ax ?? 0.5)
         return { side: 'top', A, bx: A.x, end: endsOf(i)[0] }
     })
@@ -254,24 +260,38 @@ function layout(inp) {
         let tb = { x1: tx - 4, y1: Jy - BASE - ASC - 4, x2: tx + w + 4, y2: Jy - BASE + DSC + 2 }
         return { i, side, tier, left, A: c.A, edge: c.edge, at: c.at, end, J, E, tx, ty: Jy - BASE, w, tb }
     }
-    //左右側之標籤(只在 side 強制時)
+    //左右側之標籤(只在 side 強制時): 引線自框緣(預設為該側之緣)斜拉至截圖外之轉折點, 水平線較起點高 24(起點在底緣者低 24, 免穿入自身之框)
     let sideOnes = []
     for (let side of ['left', 'right']) {
         let items = onSide(side).map((i) => {
-            let A = anchorOf(i, side, info[i].at)
-            return { i, A, want: A.y - 24 }
+            let A = anchorOf(i, info[i].edge, info[i].at)
+            return { i, A, want: info[i].edge === 'bottom' ? A.y + 24 : A.y - 24 }
         }).sort((a, b) => a.want - b.want)
+        let end = side === 'left' ? 'r' : 'l'
         let prev = -Infinity
         for (let it of items) {
             let Jy = Math.max(it.want, prev + LINE_GAP)
             prev = Jy
-            let w = tw(regions[it.i].label)
+            let r = regions[it.i]
+            let w = tw(r.label)
             let L = w + PAD * 2
-            let J = side === 'left' ? { x: -SIDE, y: Jy } : { x: W0 + SIDE, y: Jy }
+            //x 為水平線之左端: 左側之轉折點在右端, 右側在左端
+            let Jx = (side === 'left' ? -SIDE : W0 + SIDE) + (r.dx || 0)
+            if (r.x !== undefined) {
+                Jx = side === 'left' ? r.x + L : r.x
+            }
+            let J = { x: Jx, y: Jy }
             let E = side === 'left' ? { x: J.x - L, y: Jy } : { x: J.x + L, y: Jy }
             let tx = side === 'left' ? J.x - PAD - w : J.x + PAD
             let tb = { x1: tx - 4, y1: Jy - BASE - ASC - 4, x2: tx + w + 4, y2: Jy - BASE + DSC + 2 }
-            sideOnes.push({ i: it.i, side, tier: 0, A: it.A, edge: side, at: info[it.i].at, end: side === 'left' ? 'r' : 'l', J, E, tx, ty: Jy - BASE, w, tb })
+            sideOnes.push({ i: it.i, side, tier: 0, A: it.A, edge: info[it.i].edge, at: info[it.i].at, end, J, E, tx, ty: Jy - BASE, w, tb })
+            if (hitSelf(it.i, it.A, J)) {
+                issues.push(noPath(it.i, 'anchor、x、dx、side'))
+            }
+            let unused = [r.tier > 0 ? 'tier' : '', (r.join || 'auto') !== 'auto' && r.join !== end ? 'join' : ''].filter(Boolean)
+            if (unused.length > 0) {
+                notes.push(item('OVERRIDE_UNUSED', `「${r.label}」之 ${unused.join('、')} 於${side === 'left' ? '左' : '右'}側無作用(左右側只有 1 層, 引線固定接於水平線靠截圖之端)`, [it.i]))
+            }
         }
     }
     let nearSides = {}
@@ -403,11 +423,11 @@ function layout(inp) {
     for (let iter = 0; iter < 3; iter++) {
         placed = sideOnes.slice()
         let moved = []
-        //某側(上方或下方)之排列與引線; 回傳 { chosen, moved, iss, noPath }
+        //某側(上方或下方)之排列與引線; 回傳 { chosen, moved, iss, lost(有原可到達而此排法下無路可走之引線) }
         let layBand = (side, idx) => {
             let iss = []
             let mv = []
-            let noPath = false
+            let lost = false
             //依引線落點排序(左邊者之標籤在左, 引線不交錯)
             let sorted = idx.slice().sort((a, b) => (info[a].bx - info[b].bx) || (info[a].A.x - info[b].A.x))
             let res = null
@@ -476,13 +496,15 @@ function layout(inp) {
                 let pick = cs.find(({ gg }) => free(gg)) || cs[0]
                 if (!pick) {
                     pick = { gg: geomBand(g.i, side, g.tier, g.left, { A: info[g.i].A, edge: side, at: null }, endsOf(g.i)[0]), k: 0 }
-                    iss.push(item('NO_PATH', `「${regions[g.i].label}」之引線無可用之路徑(過於平躺或須穿入自身之框), 請以 anchor、x、dx、side 調整`, [g.i]))
-                    noPath = true
+                    if (!noWay.has(g.i)) {
+                        iss.push(noPath(g.i, 'anchor、x、dx、side'))
+                        lost = true
+                    }
                 }
                 chosen.push(pick.gg)
                 prevAx[g.tier] = pick.gg.A.x
             }
-            return { chosen, moved: mv, iss, noPath }
+            return { chosen, moved: mv, iss, lost }
         }
         for (let side of ['top', 'bottom']) {
             let idx = onSide(side)
@@ -507,9 +529,9 @@ function layout(inp) {
                         break
                     }
                 }
-                if (r.noPath && !nearSides[side] && lay.spread !== 'near') {
+                if (r.lost && !nearSides[side] && lay.spread !== 'near') {
                     nearSides[side] = true
-                    notes.push(item('TIER_NEAR', `${side === 'top' ? '上方' : '下方'}層平分間距後有引線無可用之路徑, 該層改為靠近引線落點`, idx.slice()))
+                    notes.push(item('TIER_NEAR', `${side === 'top' ? '上方' : '下方'}層平分間距後有引線無可用之路徑, 該側改為靠近引線落點`, idx.slice()))
                     continue
                 }
                 break

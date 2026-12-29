@@ -591,6 +591,10 @@ describe('unit-conf', function() {
             throw new Error('trap secret')
         }
         let bads = [
+            ['generator 函數', function * () {}],
+            ['generator 之 bound', function * () {}.bind(null)], // eslint-disable-line no-extra-bind
+            ['generator 之 Proxy', new Proxy(function * () {}, {})],
+            ['他 realm 之 generator', vm.runInNewContext('(function * () {})')],
             ['async generator 函數', async function * () {}],
             ['async generator 之 bound', async function * () {}.bind(null)], // eslint-disable-line no-extra-bind
             ['async generator 之 Proxy', new Proxy(async function * () {}, {})],
@@ -607,7 +611,6 @@ describe('unit-conf', function() {
             ['一般函數', function () {}],
             ['箭頭函數', () => {}],
             ['async 函數', async () => {}],
-            ['generator 函數', function * () {}],
             ['bound 函數', (() => {}).bind(null)], // eslint-disable-line no-extra-bind
             ['函數之 Proxy(未撤銷)', new Proxy(() => {}, {})],
             ['class', class {}],
@@ -676,7 +679,7 @@ describe('unit-conf', function() {
             })
         })
 
-        it('屬函數者(含 generator、bound、Proxy、他 realm、帶偽標籤之函數)於 7 個函數鍵皆原樣採用', function() {
+        it('屬函數者(含 bound、Proxy、他 realm、帶偽標籤之函數)於 7 個函數鍵皆原樣採用', function() {
             for (let p of [...required, ...optional]) {
                 for (let [tag, v] of goods) {
                     let P = parse(p, v)
@@ -815,6 +818,88 @@ describe('unit-conf', function() {
                 c.style = { font: 'A\u0085B' }
             })
             assert.strictEqual(v0(P).st.font, 'Microsoft JhengHei')
+        })
+
+        it('R-GC-FIND-01 聯集之成員未給 mode 者沿用其所屬聯集之 mode(逐層), 自己給者用自己之值; pad 之預設依生效之 mode', function() {
+            let f = (find) => r0(pc((c) => {
+                c.views[0].regions[0].find = find
+            })).find
+            let a = f({ union: [{ sel: '#a' }, { sel: '#b', mode: 'fit' }, { at: [1, 2] }], mode: 'box' })
+            assert.deepStrictEqual(a.union.map((m) => [m.mode, m.pad]), [['box', 2], ['fit', 6], ['box', 2]])
+            assert.deepStrictEqual([a.mode, a.pad], ['box', 2])
+            //巢狀: 內層聯集未給者沿用外層, 再傳給其成員; 內層給者以內層為準
+            let b = f({ union: [{ union: [{ sel: '#a' }, { sel: '#b', mode: 'fit' }] }, { union: [{ sel: '#c' }], mode: 'fit' }], mode: 'box' })
+            assert.deepStrictEqual(b.union.map((m) => m.mode), ['box', 'fit'])
+            assert.deepStrictEqual(b.union[0].union.map((m) => m.mode), ['box', 'fit'])
+            assert.deepStrictEqual(b.union[1].union.map((m) => m.mode), ['fit'])
+            //無效之 mode 視為未給, 同樣沿用
+            assert.strictEqual(f({ union: [{ sel: '#a', mode: 'x' }], mode: 'box' }).union[0].mode, 'box')
+            //成員自己給之 pad 不變
+            assert.strictEqual(f({ union: [{ sel: '#a', pad: 9 }], mode: 'box' }).union[0].pad, 9)
+        })
+
+        it('R-GC-FIND-01 外層未給 mode 者之結果與核對鍵維持原值(既有之取景資料不因此過期); 外層為 box 者之核對鍵反映生效之 mode', function() {
+            let key = (find) => r0(pc((c) => {
+                c.views[0].regions[0].find = find
+            })).findKey
+            assert.strictEqual(key({ union: [{ sel: '#a' }, { sel: '#b', mode: 'box' }] }), '{"union":[{"sel":"#a","mode":"fit","pad":6},{"sel":"#b","mode":"box","pad":2}],"mode":"fit","pad":6}')
+            assert.strictEqual(key({ sel: '#a' }), '{"sel":"#a","mode":"fit","pad":6}')
+            assert.strictEqual(key({ union: [{ sel: '#a' }], mode: 'box' }), '{"union":[{"sel":"#a","mode":"box","pad":2}],"mode":"box","pad":2}')
+            assert.strictEqual(key({ union: [{ sel: '#a' }], mode: 'box' }), key({ union: [{ sel: '#a', mode: 'box' }], mode: 'box' }))
+        })
+
+        it('R-GC-ARG-02 聯集至多 8 層(最外層為第 1 層): 8 層者收, 9 層者拒並指到第 9 層; 深層成員之警告帶完整路徑', function() {
+            let nest = (n, leaf) => (n === 1 ? leaf : { union: [nest(n - 1, leaf)] })
+            let P = (n, leaf, opt) => pc((c) => {
+                c.views[0].regions[0].find = nest(n, leaf)
+            }, opt)
+            let p = (n) => `conf.views[0].regions[0].find${'.union[0]'.repeat(n - 1)}`
+            assert.strictEqual(P(8, { sel: '#a' }).err, null)
+            assert.strictEqual(P(9, { sel: '#a' }).err.message, `invalid ${p(9)}: must be a find object nested at most 8 levels without cycles`)
+            assert.deepStrictEqual(P(3, { sel: '#a', mode: 'x' }, { debug: true }).warns, [`[w-guidechart] invalid ${p(3)}.mode: must be one of 'fit', 'box', using the default`])
+        })
+
+        it('R-GC-DATA-01 find.arg 之核對鍵: 鍵之次序亦算在內(次序不同即不同, 次序相同即相同)', function() {
+            let key = (arg) => r0(pc((c) => {
+                c.views[0].regions[0].find = { fn: () => null, arg }
+            })).findKey
+            assert.notStrictEqual(key({ a: 1, b: 2 }), key({ b: 2, a: 1 }))
+            assert.strictEqual(key({ a: 1, b: 2 }), key({ a: 1, b: 2 }))
+        })
+
+        it('find.arg 之快照含鍵 __proto__ 者照存為自有鍵, 不改變快照之原型', function() {
+            let arg = JSON.parse('{"__proto__":{"x":1},"a":2}')
+            let v = r0(pc((c) => {
+                c.views[0].regions[0].find = { fn: () => null, arg }
+            })).find.arg
+            assert.deepStrictEqual(Object.keys(v), ['__proto__', 'a'])
+            assert.strictEqual(Object.getPrototypeOf(v), Object.prototype)
+            assert.strictEqual(v.x, undefined)
+        })
+
+        it('顏色只收 #rgb、#rrggbb 與 CSS 色名(不分大小寫, 原樣採用); 其他名稱改用預設並警告一則(4 個顏色鍵)', function() {
+            let set = [
+                ['frame', (v) => ({ frame: v }), (st) => st.frame, defaultStyle.frame],
+                ['lead', (v) => ({ lead: v }), (st) => st.lead, defaultStyle.lead],
+                ['textColor', (v) => ({ textColor: v }), (st) => st.textColor, defaultStyle.textColor],
+                ['shadow.color', (v) => ({ shadow: { color: v } }), (st) => st.shadow.color, defaultStyle.shadow.color],
+            ]
+            for (let [key, mk, get, def] of set) {
+                for (let v of ['RebeccaPurple', 'transparent', 'currentColor', '#AbC', '#A1b2C3']) {
+                    let P = pc((c) => {
+                        c.style = mk(v)
+                    }, { debug: true })
+                    assert.strictEqual(get(v0(P).st), v, `${key} ${v}`)
+                    assert.deepStrictEqual(P.warns, [])
+                }
+                for (let v of ['notacolor', 'none', 'inherit', 'burntsienna', 'rgb', '#ab', '#abcd', 'red;']) {
+                    let P = pc((c) => {
+                        c.style = mk(v)
+                    }, { debug: true })
+                    assert.strictEqual(get(v0(P).st), def, `${key} ${v}`)
+                    assert.deepStrictEqual(P.warns, [`[w-guidechart] invalid conf.style.${key}: must be a color #rgb, #rrggbb or a color name, using the default`])
+                }
+            }
         })
 
         it('find.arg 之核對鍵帶型別: NaN 與 null、1n 與 2n、-0 與 0、undefined 與未給 各自區分或相同', function() {
@@ -1132,6 +1217,7 @@ describe('unit-conf', function() {
     describe('R-GC-ARG-06 K3 之例外之鍵: opt.names 與 opt 本身、路徑經 wsemi chkPath(第 795 項主控裁定)', function() {
         let OPT = 'invalid opt: must be a readable object'
         let NAMES = 'invalid opt.names: must be an array of non-empty strings'
+        let NAMEK = (k) => `invalid opt.names[${k}]: must be a non-empty string`
         //經公開入口: reject E_ARG(固定訊息、不回顯值), 先於任何開頁與寫檔(未起瀏覽器、未建資料夾; V17)
         let rejectsOpt = async (opt, msg, tag) => {
             let dirWork = path.join(fdTmp, `ex${tag}`)
@@ -1189,11 +1275,10 @@ describe('unit-conf', function() {
                 },
                 enumerable: true
             })
+            //整個鍵不可用者(非陣列、過長、讀取拋錯)為整個鍵之訊息
             let bad = [
                 { names: 'a' }, { names: 5 }, { names: true }, { names: {} }, { names: { 0: 'a', length: 1 } },
                 { names: new Map([[0, 'a']]) }, { names: () => ['a'] },
-                { names: [''] }, { names: ['a', ''] }, { names: [5] }, { names: [null] }, { names: [['a']] }, { names: [undefined] },
-                { names: [, 'a'] }, // eslint-disable-line no-sparse-arrays
                 { names: new String('a') }, // eslint-disable-line no-new-wrappers
                 { names: new Array(100001) },
                 { names: { [Symbol.toStringTag]: 'Array', 0: 'a', length: 1 } },
@@ -1201,6 +1286,16 @@ describe('unit-conf', function() {
             ]
             for (let [k, o] of bad.entries()) {
                 await rejectsOpt(o, NAMES, `names${k}`)
+            }
+            //元素無效者(含空洞)之訊息指到第一個無效之索引
+            let badElem = [
+                [[''], 0], [['a', ''], 1], [[5], 0], [[null], 0], [[['a']], 0], [[undefined], 0], [['a', 'a', 5, ''], 2],
+                [[, 'a'], 0], // eslint-disable-line no-sparse-arrays
+                [['a', , 'a'], 1], // eslint-disable-line no-sparse-arrays
+                [new Array(3), 0],
+            ]
+            for (let [k, [names, idx]] of badElem.entries()) {
+                await rejectsOpt({ names }, NAMEK(idx), `namesElem${k}`)
             }
         })
 
@@ -1283,7 +1378,33 @@ describe('unit-conf', function() {
             let z2 = mkZero('badnames')
             let e2 = await WGuidechart(z2.conf, { names: [[]] }).then(() => null, (e) => e)
             assert.ok(e2)
-            assert.strictEqual(e2.message, NAMES)
+            assert.strictEqual(e2.message, NAMEK(0))
+            //輸出位置互相取代之設定亦仍拒
+            let z3 = mkZero('baddirs')
+            z3.conf.dirPng = path.join(z3.dirWork, 'shots')
+            let e3 = await WGuidechart(z3.conf, { names: [] }).then(() => null, (e) => e)
+            assert.strictEqual(e3 && e3.code, 'E_ARG')
+        })
+
+        it('opt.names 為空陣列時不送任何警告: debug 且有無效之選填鍵, funLog 與 console.warn 皆無; 對照: 同一設定而 names 非空者有警告', async function() {
+            let got = []
+            let w0 = console.warn
+            console.warn = (m) => got.push(m)
+            try {
+                let z = mkZero('quiet')
+                z.conf.style = { fs: 'x' }
+                let logs = []
+                let res = await WGuidechart(z.conf, { names: [], debug: true, funLog: (label, info) => logs.push([label, info]) })
+                assert.ok(Array.isArray(res) && res.length === 0, '須回傳空陣列')
+                assert.deepStrictEqual(logs, [])
+                await WGuidechart(z.conf, { names: [], debug: true })
+                assert.deepStrictEqual(got, [])
+                await WGuidechart(z.conf, { names: ['a'], capture: true, debug: true, funLog: (label, info) => logs.push([label, info]) }).then(() => null, (e) => e)
+                assert.deepStrictEqual(logs, [['warn', { msg: '[w-guidechart] invalid conf.style.fs: must be a positive number up to 400, using the default' }]])
+            }
+            finally {
+                console.warn = w0
+            }
         })
 
         it('opt.names 有效者為快照: 各元素只讀一次、回傳非同一參照、內容相同(檢測之值即使用之值, K4、V11)', function() {
@@ -1313,6 +1434,51 @@ describe('unit-conf', function() {
             let P2 = pc(null, o)
             assert.strictEqual(P2.err, null)
             assert.strictEqual(P2.o.names, null)
+        })
+
+        it('陣列只認自有之元素: 原型上有同索引之有效值時, 空洞仍為無效元素(names、views、regions、union、at、crop、mousePark)', function() {
+            //原型上之索引只於各案之間存在, 用畢即移除
+            let withProto = (v, fn) => {
+                Array.prototype[0] = v // eslint-disable-line no-extend-native
+                try {
+                    return fn()
+                }
+                finally {
+                    delete Array.prototype[0]
+                }
+            }
+            let hole = (...rest) => {
+                let a = new Array(rest.length + 1)
+                rest.forEach((v, k) => {
+                    a[k + 1] = v
+                })
+                return a
+            }
+            let msgOf = (P) => (P.err ? P.err.message : 'accepted')
+            let good = base('./test/_tmp/conf/pc', () => null).views[0]
+            assert.strictEqual(withProto('a', () => msgOf(pc(null, { names: hole() }))), NAMEK(0))
+            assert.strictEqual(withProto(good, () => msgOf(pc((c) => {
+                c.views = hole()
+            }))), 'invalid conf.views[0]: must be a plain object')
+            assert.strictEqual(withProto(good.regions[0], () => msgOf(pc((c) => {
+                c.views[0].regions = hole()
+            }))), 'invalid conf.views[0].regions[0]: must be a plain object')
+            assert.strictEqual(withProto({ sel: '#x' }, () => msgOf(pc((c) => {
+                c.views[0].regions[0].find = { union: hole() }
+            }))), 'invalid conf.views[0].regions[0].find.union[0]: must be a find object with exactly one of sel, at, fn, union')
+            assert.strictEqual(withProto(5, () => msgOf(pc((c) => {
+                c.views[0].regions[0].find = { at: hole(5) }
+            }))), 'invalid conf.views[0].regions[0].find.at: must be an array of two non-negative numbers')
+            assert.strictEqual(withProto(0, () => v0(pc((c) => {
+                c.views[0].crop = hole(0, 10, 10)
+            })).crop), null) //選填: 改用預設
+            assert.deepStrictEqual(withProto(5, () => pc((c) => {
+                c.capture = { mousePark: hole(5) }
+            }).cfg.capture.mousePark), [1000, 4])
+            //對照: 自有之元素(含存取器)照收
+            let own = ['a']
+            Object.defineProperty(own, 0, { get: () => 'b', enumerable: true })
+            assert.deepStrictEqual(pc(null, { names: own }).o.names, ['b'])
         })
 
         it('路徑(dirWork、dirPng)之判定與訊息為 wsemi chkPath 之單一實作: 與 chkPath 同一訊息; 4096 字元為上限(恰 4096 有效)', function() {

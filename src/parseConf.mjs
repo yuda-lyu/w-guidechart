@@ -1,5 +1,6 @@
 import path from 'path'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import setOwnKey from 'wsemi/src/setOwnKey.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
@@ -7,6 +8,7 @@ import isbol from 'wsemi/src/isbol.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import isUsableFun from './isUsableFun.mjs'
+import isColorName from './isColorName.mjs'
 import mkErr from './mkErr.mjs'
 import { defaultStyle, defaultLayout } from './defaults.mjs'
 
@@ -52,10 +54,15 @@ let run = (k, v) => {
     }
 }
 
-//陣列(views、regions、union、at、mousePark、crop、names; 非一般物件)之長度與元素: 以索引讀一次(讀取拋錯即無效)
+//陣列(views、regions、union、at、mousePark、crop、names; 非一般物件)之長度與元素: 只讀自有屬性, 各讀一次(讀取拋錯即無效);
+//  空洞與只在原型上之索引讀得 undefined, 由各鍵之元素檢測判為無效
 let rdIdx = (o, k) => {
     try {
-        return { ok: true, v: o[k] }
+        let d = Object.getOwnPropertyDescriptor(o, String(k))
+        if (!d) {
+            return { ok: true, v: undefined }
+        }
+        return { ok: true, v: d.get ? Reflect.apply(d.get, o, []) : d.value }
     }
     catch (err) {
         return { ok: false, v: undefined }
@@ -69,7 +76,7 @@ let mk = (desc, fn) => {
 }
 let kObj = mk('a plain object', (v) => (isPlainObj(v) ? ok(v) : NG))
 let kStr = mk('a non-empty string', (v) => (typeof v === 'string' && isestr(v) ? ok(v) : NG))
-//函數類之判定為 isUsableFun(R-GC-ARG-07): 可讀之函數(含 generator、async 函數); 已撤銷之函數 Proxy 與 async generator 函數不屬之;
+//函數類之判定為 isUsableFun(R-GC-ARG-07): 可讀之函數(含 async 函數); 已撤銷之函數 Proxy 與 generator、async generator 函數不屬之;
 //  觀察回調亦先經此判定, 再交 wsemi getTrace
 let kFun = mk('a function', (v) => (isUsableFun(v) ? ok(v) : NG))
 let kBol = mk('a boolean', (v) => (typeof v === 'boolean' && isbol(v) ? ok(v) : NG))
@@ -108,8 +115,8 @@ let xmlText = (s) => {
 }
 //標籤: S1, 只含上列碼點
 let kLabel = mk('a non-empty well-formed string without control characters', (v) => (typeof v === 'string' && isestr(v) && xmlText(v) ? ok(v) : NG))
-//顏色: #rgb、#rrggbb、英文色名
-let kColor = mk('a color #rgb, #rrggbb or a color name', (v) => (typeof v === 'string' && /^(#[0-9A-Fa-f]{3}|#[0-9A-Fa-f]{6}|[A-Za-z]{3,20})$/.test(v) ? ok(v) : NG))
+//顏色: #rgb、#rrggbb、CSS 色名(具名顏色清單與 transparent、currentcolor, 不分大小寫)
+let kColor = mk('a color #rgb, #rrggbb or a color name', (v) => (typeof v === 'string' && (/^(#[0-9A-Fa-f]{3}|#[0-9A-Fa-f]{6})$/.test(v) || isColorName(v)) ? ok(v) : NG))
 //字型: S1, 不含 " ' < > & ; \ 與控制字元, 至多 100 字元
 let kFont = mk('a font family name without quotes or markup characters', (v) => (typeof v === 'string' && isestr(v) && v.length <= 100 && v.trim() === v && !/["'<>&;\\]/.test(v) && xmlText(v) ? ok(v) : NG))
 let kNullOr = (k) => {
@@ -277,7 +284,7 @@ function parseConf(conf, opt) {
         }
         return r.v
     }
-    //陣列: 讀長度與各元素各一次
+    //陣列: 讀長度與各元素各一次(只讀自有屬性)
     let arrOf = (v) => {
         let n = rdIdx(v, 'length')
         if (!n.ok || !Number.isSafeInteger(n.v) || n.v < 0 || n.v > 100000) {
@@ -336,8 +343,8 @@ function parseConf(conf, opt) {
         return lay
     }
 
-    //find: sel、at、fn、union 恰給其一; union 遞迴(深度至多 8, 不得自我參照)
-    let parseFind = (f, p, depth, stack) => {
+    //find: sel、at、fn、union 恰給其一; union 遞迴(深度至多 8, 不得自我參照); modeDef 為 mode 未給時之值(最外層為 fit, 聯集之成員沿用其所屬聯集者)
+    let parseFind = (f, p, depth, stack, modeDef) => {
         let one = 'a find object with exactly one of sel, at, fn, union'
         if (!isPlainObj(f)) {
             throw argErr(p, one)
@@ -360,7 +367,7 @@ function parseConf(conf, opt) {
         if (given !== 1) {
             throw argErr(p, one)
         }
-        let mode = opt1(f, 'mode', kEnum(['fit', 'box']), 'fit', `${p}.mode`)
+        let mode = opt1(f, 'mode', kEnum(['fit', 'box']), modeDef, `${p}.mode`)
         let nf = null
         if (sel !== undefined && sel !== null) {
             if (!kStr(sel).ok) {
@@ -390,7 +397,7 @@ function parseConf(conf, opt) {
                 throw argErr(`${p}.union`, 'a non-empty array of find objects')
             }
             let st2 = [...stack, f]
-            nf = { union: a.map((m, k) => parseFind(m, `${p}.union[${k}]`, depth + 1, st2)), mode }
+            nf = { union: a.map((m, k) => parseFind(m, `${p}.union[${k}]`, depth + 1, st2, mode)), mode }
         }
         nf.pad = opt1(f, 'pad', nNonNeg(1000), (mode === 'box' || nf.fn) ? 2 : 6, `${p}.pad`)
         return nf
@@ -408,10 +415,14 @@ function parseConf(conf, opt) {
         o.capture = opt1(opt, 'capture', kBol, false, 'opt.capture')
         //opt.names 為 K3 之例外(決定處理哪些圖, 即寫入與執行範圍): 無效時若改用預設(全部圖)會對未被選取之圖開頁、執行其 open 並覆寫其輸出
         //  → 給了而無效(非陣列、含非字串或空字串之元素、讀取拋錯)即拒; 檢測之陣列為快照(各元素只讀一次), 其後只用該快照
+        //  訊息指到第一個無效之元素(空洞與只在原型上之索引亦為無效元素); 非陣列或讀取拋錯者為整個鍵之訊息
+        let badName = -1
         let kNames = mk('an array of non-empty strings', (v) => {
             let a = isArray(v) ? arrOf(v) : null
-            return a && a.every((s) => kStr(s).ok) ? ok(a) : NG
+            badName = a ? a.findIndex((s) => !kStr(s).ok) : -1
+            return a && badName === -1 ? ok(a) : NG
         })
+        kNames.msg = (v, p) => (badName === -1 ? `invalid ${p}: must be ${kNames.desc}` : `invalid ${p}[${badName}]: must be ${kStr.desc}`)
         o.names = strict(opt, 'names', kNames, null, 'opt.names', 'opt')
 
         //conf
@@ -490,7 +501,7 @@ function parseConf(conf, opt) {
                 if (!fr.ok) {
                     throw argErr(`${pr}.find`, 'a readable value')
                 }
-                let find = parseFind(fr.v, `${pr}.find`, 1, [])
+                let find = parseFind(fr.v, `${pr}.find`, 1, [], 'fit')
                 //功能區之覆寫(選填; 無效者視為未給)
                 let ovr = {}
                 let set = (key, val) => {
@@ -555,7 +566,6 @@ function snapArg(v) {
         }
         return d.value
     }
-    let put = (o, key, val) => Object.defineProperty(o, key, { value: val, enumerable: true, writable: true, configurable: true })
     let walk = (x, depth) => {
         if (depth > 32) {
             throw new Error('depth')
@@ -607,7 +617,7 @@ function snapArg(v) {
             let ks = []
             for (let key of Object.keys(x)) {
                 let s = walk(dataOf(x, key), depth + 1)
-                put(o, key, s.v)
+                setOwnKey(o, key, s.v)
                 ks.push(`${JSON.stringify(key)}:${s.k}`)
             }
             r = { v: o, k: `{${ks.join(',')}}` }

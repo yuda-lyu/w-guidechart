@@ -130,6 +130,7 @@ describe('unit-capture', function() {
     }
     //async generator 之呼叫次數以參數預設值計(呼叫時求值; 函式體不執行, 無法在內計數)
     let NOT_FUN = (called) => [
+        ['generator', function * (a, b, c, n = called.n++) {}],
         ['async generator', async function * (a, b, c, n = called.n++) {}],
         ['已撤銷之函數 Proxy', revoked(() => {})],
         ['標籤讀取拋錯之函數', Object.defineProperty(() => {}, Symbol.toStringTag, {
@@ -225,6 +226,96 @@ describe('unit-capture', function() {
             }
         })
     }
+
+    //注入之頁面: 讀取方法或呼叫 viewportSize 拋錯者, 與缺方法者同一處置(帶 code, 頁面之 context 關閉, 瀏覽器恰關閉一次)
+    let boom = () => {
+        throw new Error('page secret')
+    }
+    let ctxCount = (page) => {
+        let n = { v: 0 }
+        page.context = () => ({
+            close: async () => {
+                n.v++
+            },
+        })
+        return n
+    }
+
+    for (let m of ['screenshot', 'evaluate', 'viewportSize']) {
+        it(`R-GC-ARG-07 openPage 回傳之 page.${m} 讀取拋錯 → E_OPEN(固定訊息, 原錯誤為 cause), 不執行 view.open, 頁面與瀏覽器皆關閉`, async function() {
+            let n = null
+            let r = await runStub(`get-${m}`, (browser, page) => {
+                n = ctxCount(page)
+                Object.defineProperty(page, m, { get: boom })
+            })
+            assert.ok(r.err, 'must reject')
+            assert.strictEqual(r.err.code, 'E_OPEN')
+            assert.strictEqual(r.err.message, 'openPage must resolve to a page: conf.views[0]')
+            assert.strictEqual(r.err.cause && r.err.cause.message, 'page secret')
+            assert.deepStrictEqual([r.st.opened, r.st.closed, n.v], [0, 1, 1])
+        })
+    }
+
+    it('R-GC-CAP-01 page.viewportSize 呼叫拋錯、回傳物件之寬高讀取拋錯 → E_OPEN(固定訊息, 原錯誤為 cause); 回傳 null → E_OPEN; 頁面與瀏覽器皆關閉', async function() {
+        let BAD_VP = 'reading the viewport failed: conf.views[0]'
+        for (let [tag, fn, msg] of [
+            ['throw', boom, BAD_VP],
+            ['width', () => Object.defineProperty({ height: H }, 'width', { get: boom }), BAD_VP],
+            ['null', () => null, 'page must have a fixed viewport: conf.views[0]'],
+        ]) {
+            let n = null
+            let r = await runStub(`vp-${tag}`, (browser, page) => {
+                n = ctxCount(page)
+                page.viewportSize = fn
+            })
+            assert.ok(r.err, tag)
+            assert.strictEqual(r.err.code, 'E_OPEN', tag)
+            assert.strictEqual(r.err.message, msg, tag)
+            assert.strictEqual(r.err.cause ? r.err.cause.message : null, msg === BAD_VP ? 'page secret' : null, tag)
+            assert.deepStrictEqual([r.st.opened, r.st.closed, n.v], [1, 1, 1], tag)
+        }
+    })
+
+    it('R-GC-ARG-07 關閉瀏覽器不經該函數自己之 call、apply: 其 call 被改寫者仍以瀏覽器為 this 恰關閉一次', async function() {
+        let selfOk = 0
+        let r = await runStub('close-call', (browser) => {
+            let close0 = browser.close
+            browser.close = function() {
+                selfOk += this === browser ? 1 : 0
+                return close0()
+            }
+            browser.close.call = boom
+            browser.close.apply = boom
+        })
+        assert.strictEqual(r.err && r.err.message, PASSED_STUB)
+        assert.deepStrictEqual([selfOk, r.st.closed], [1, 1])
+    })
+
+    it('R-GC-ERR-01 瀏覽器關閉完成後才了結(成功與失敗之路徑同一處); close 之 rejection 不取代原錯誤', async function() {
+        let seq = []
+        let r = await runStub('close-order', (browser) => {
+            browser.close = async () => {
+                await new Promise((resolve) => setTimeout(resolve, 30))
+                seq.push('closed')
+                throw new Error('close failed')
+            }
+        })
+        seq.push('settled')
+        assert.deepStrictEqual(seq, ['closed', 'settled'])
+        assert.deepStrictEqual([r.err.code, r.err.message], ['E_BROWSER', PASSED_STUB])
+    })
+
+    it('R-GC-CAP-01 截圖為較大緩衝區之區段(byteOffset 不為 0)→ 讀得正確之寬高, 流程照走', async function() {
+        let r = await runStub('offset', (browser, page) => {
+            page.screenshot = async () => {
+                let b = pngHead()
+                let u = new Uint8Array(b.length + 7)
+                u.set(b, 7)
+                return u.subarray(7)
+            }
+        })
+        assert.strictEqual(r.err && r.err.message, PASSED_STUB)
+    })
 
     it('find.fn 之回傳為陣列、Map、函數 → E_BOX_NOT_FOUND', async function() {
         let rets = [[10, 10, 200, 100], new Map([['x1', 10]]), () => 1]

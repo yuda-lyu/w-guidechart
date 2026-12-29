@@ -170,6 +170,153 @@ describe('unit-layout', function() {
         assert.strictEqual(dec(La, '乙功能').join, 'l')
     })
 
+    //左右側之覆寫: 一區 300～600 × 200～400, 標籤寬 36(水平線長 52)
+    let sideLay = (ovr, layOver) => {
+        let L = lay([R('甲', 300, 200, 600, 400, ovr)], layOver)
+        return { L, d: dec(L, '甲'), p: L.placed[0], issues: codes(L.issues), notes: codes(L.notes) }
+    }
+
+    it('R-GC-OVR-01 左右側之 ax、anchor 生效: 引線起點依之, 結果之 anchor 即給定值; 未給者為該側框緣之中點', function() {
+        for (let [side, xe] of [['left', 300], ['right', 600]]) {
+            let a = sideLay({ side })
+            assert.deepStrictEqual(a.d.anchor, { edge: side, at: 0.5 })
+            assert.deepStrictEqual(a.p.A, { x: xe, y: 300 })
+            assert.deepStrictEqual([a.issues, a.notes], [[], []])
+            let b = sideLay({ side, ax: 0.1 })
+            assert.deepStrictEqual(b.d.anchor, { edge: side, at: 0.1 })
+            assert.deepStrictEqual(b.p.A, { x: xe, y: 220 })
+            assert.strictEqual(b.p.J.y, 196) //水平線較起點高 24
+            let c = sideLay({ side, anchor: { edge: 'top', at: 0.25 } })
+            assert.deepStrictEqual(c.d.anchor, { edge: 'top', at: 0.25 })
+            assert.deepStrictEqual(c.p.A, { x: 375, y: 200 })
+            assert.strictEqual(c.p.J.y, 176)
+            let e = sideLay({ side, anchor: { edge: 'bottom', at: 0.75 } })
+            assert.deepStrictEqual(e.p.A, { x: 525, y: 400 })
+            assert.strictEqual(e.p.J.y, 424) //起點在底緣者低 24, 引線不穿入自身之框
+            assert.deepStrictEqual([c.issues, e.issues, c.notes, e.notes], [[], [], [], []])
+            //anchor 與 ax 並給時用 anchor
+            assert.deepStrictEqual(sideLay({ side, ax: 0.1, anchor: { edge: side, at: 0.9 } }).p.A, { x: xe, y: 380 })
+        }
+    })
+
+    it('R-GC-OVR-01 左右側之 anchor 使引線穿入自身之框者列為問題 NO_PATH(不靜默照畫)', function() {
+        //起點在遠側之緣、距上緣 d 像素: 引線穿入框內約 d; 不逾 3 像素者仍在框線之寬度內, 不計
+        for (let [d, want] of [[3, []], [3.6, ['NO_PATH']]]) {
+            assert.deepStrictEqual(sideLay({ side: 'left', anchor: { edge: 'right', at: d / 200 } }).issues, want, `${d}`)
+        }
+        for (let [side, far] of [['left', 'right'], ['right', 'left']]) {
+            let a = sideLay({ side, anchor: { edge: far, at: 0.5 } })
+            assert.deepStrictEqual(a.issues, ['NO_PATH'])
+            assert.deepStrictEqual(a.L.issues[0], { code: 'NO_PATH', msg: '「甲」之引線無可用之路徑(過於平躺或須穿入自身之框), 請以 anchor、x、dx、side 調整', regions: [0] })
+        }
+    })
+
+    it('R-GC-OVR-01 左右側之 x、dx 生效: x 為水平線之左端, dx 為自動位置再位移; 並給時用 x', function() {
+        let L0 = sideLay({ side: 'left' })
+        let R0 = sideLay({ side: 'right' })
+        assert.deepStrictEqual([L0.d.x, L0.d.len, L0.p.J.x], [-98, 52, -46]) //轉折點距截圖邊 sideGap 46
+        assert.deepStrictEqual([R0.d.x, R0.d.len, R0.p.J.x], [1646, 52, 1646])
+        for (let [ovr, x] of [[{ dx: 10 }, -88], [{ dx: -20 }, -118], [{ x: -80 }, -80], [{ x: -80, dx: 7 }, -80], [{ x: 0 }, 0]]) {
+            let a = sideLay({ side: 'left', ...ovr }, { ext: 400 })
+            assert.strictEqual(a.p.tx, x + defaultLayout.pad, JSON.stringify(ovr)) //文字起於水平線之左端加 pad
+            assert.deepStrictEqual([a.d.x, a.p.J.x, a.p.E.x], [x, x + 52, x], JSON.stringify(ovr))
+            assert.deepStrictEqual(a.notes, [])
+        }
+        for (let [ovr, x] of [[{ dx: 10 }, 1656], [{ dx: -20 }, 1626], [{ x: 1640 }, 1640], [{ x: 1640, dx: 7 }, 1640]]) {
+            let a = sideLay({ side: 'right', ...ovr }, { ext: 400 })
+            assert.strictEqual(a.p.tx, x + defaultLayout.pad, JSON.stringify(ovr)) //文字起於水平線之左端加 pad
+            assert.deepStrictEqual([a.d.x, a.p.J.x, a.p.E.x], [x, x, x + 52], JSON.stringify(ovr))
+            assert.deepStrictEqual(a.notes, [])
+        }
+    })
+
+    it('R-GC-OVR-01 左右側不適用之 tier、join 列為注意 OVERRIDE_UNUSED(指出鍵名與功能區), 不靜默忽略; 給定值與結果一致者不列', function() {
+        for (let [side, name, end, other] of [['left', '左', 'r', 'l'], ['right', '右', 'l', 'r']]) {
+            let msg = (keys) => `「甲」之 ${keys} 於${name}側無作用(左右側只有 1 層, 引線固定接於水平線靠截圖之端)`
+            for (let [ovr, keys] of [[{ tier: 2 }, 'tier'], [{ join: other }, 'join'], [{ tier: 1, join: other }, 'tier、join']]) {
+                let a = sideLay({ side, ...ovr })
+                assert.deepStrictEqual(a.L.notes, [{ code: 'OVERRIDE_UNUSED', msg: msg(keys), regions: [0] }], JSON.stringify(ovr))
+                assert.deepStrictEqual(a.issues, [])
+                assert.deepStrictEqual([a.d.tier, a.d.join], [0, end])
+            }
+            for (let ovr of [{ tier: 0 }, { join: end }, { join: 'auto' }]) {
+                assert.deepStrictEqual(sideLay({ side, ...ovr }).notes, [], JSON.stringify(ovr))
+            }
+        }
+    })
+
+    it('R-GC-CHECK-01 無路可走之功能區只列一則 NO_PATH, 亦不因它改變同層之排法(無 TIER_NEAR, 其他標籤仍平分)', function() {
+        let stuck = { side: 'top', anchor: { edge: 'bottom', at: 0.5 } } //強制上方而起點在底緣: 引線必穿入自身之框
+        let one = lay([R('甲', 300, 200, 600, 400, stuck)])
+        assert.deepStrictEqual(one.issues, [{ code: 'NO_PATH', msg: '「甲」之引線無可用之路徑(過於平躺或須穿入自身之框), 請以 anchor、side 調整', regions: [0] }])
+        assert.deepStrictEqual(one.notes, [])
+        let L = lay([R('甲', 300, 200, 600, 400, stuck), R('乙', 700, 200, 1000, 400), R('丙', 1100, 200, 1400, 400)])
+        assert.deepStrictEqual(L.issues.map((x) => [x.code, x.regions]), [['NO_PATH', [0]]])
+        assert.deepStrictEqual(L.notes, [])
+        let ds = L.decisions.slice().sort((a, b) => a.x - b.x)
+        assert.deepStrictEqual([ds[0].x, ds[2].x + ds[2].len], [defaultLayout.edge, W0 - defaultLayout.edge]) //首尾貼齊可用寬
+    })
+
+    it('R-GC-CHECK-01 平分後無路可走而改為靠近落點仍不可行者(x 固定於遠端): NO_PATH 一則, 該側有 TIER_NEAR 一則', function() {
+        let L = lay([R('甲', 100, 100, 200, 200, { x: 1500 }), R('乙', 300, 100, 400, 200)])
+        assert.deepStrictEqual(L.issues.filter((x) => x.code === 'NO_PATH').map((x) => x.regions), [[0]])
+        assert.deepStrictEqual(codes(L.notes).filter((c) => c === 'TIER_NEAR'), ['TIER_NEAR'])
+    })
+
+    it('R-GC-LAYOUT-11 TIER_NEAR 之訊息與實際範圍一致: 「該側」之全部層改為靠近落點, regions 為該側全部標籤; 另一側不受影響', function() {
+        //上方兩層(tier 0、1)各二: 右上角密集之二(甲、乙, 第 0 層)平分後無路可走; 丙、丁(第 1 層)本可平分
+        //戊、己置於另一側之兩端, 平分後仍有路可走; flip 為上下對調之同一組
+        let mk = (flip) => [
+            ['甲', 1400, 150, 1480, 200, 'top', 0], ['乙', 1500, 150, 1580, 200, 'top', 0],
+            ['丙', 500, 400, 600, 500, 'top', 1], ['丁', 900, 400, 1000, 500, 'top', 1],
+            ['戊', 20, 700, 120, 800, 'bottom', 0], ['己', 1450, 700, 1550, 800, 'bottom', 0],
+        ].map(([s, x1, y1, x2, y2, side, tier]) => (flip ? R(s, x1, H0 - y2, x2, H0 - y1, { side: side === 'top' ? 'bottom' : 'top', tier }) : R(s, x1, y1, x2, y2, { side, tier })))
+        for (let [flip, name] of [[false, '上方'], [true, '下方']]) {
+            let L = lay(mk(flip))
+            assert.deepStrictEqual(L.notes.filter((x) => x.code === 'TIER_NEAR'), [{ code: 'TIER_NEAR', msg: `${name}層平分間距後有引線無可用之路徑, 該側改為靠近引線落點`, regions: [0, 1, 2, 3] }])
+            let edgeX = (a, b) => [dec(L, a), dec(L, b)].map((d) => d.x).sort((p, q) => p - q)
+            assert.ok(edgeX('丙', '丁')[0] > 400, JSON.stringify(edgeX('丙', '丁'))) //同側之第 1 層亦改為靠近落點(平分者之首端為 20)
+            assert.strictEqual(edgeX('戊', '己')[0], defaultLayout.edge) //另一側仍平分
+        }
+    })
+
+    it('R-GC-LAYOUT-05 rayM 只影響估算之引線落點: 單獨一個標籤之位置隨之避開鄰框, 側別不變', function() {
+        //乙(強制左側)之左緣在甲之中心右方 50: rayM 小於 50 者落點在甲之正上方, 較大者左移避開
+        let run = (rayM) => {
+            let L = lay([R('甲', 700, 600, 900, 700), R('乙', 850, 200, 1000, 400, { side: 'left' })], { rayM })
+            return dec(L, '甲')
+        }
+        let [a, b, c] = [run(0), run(12), run(60)]
+        assert.deepStrictEqual([a.side, b.side, c.side], ['top', 'top', 'top'])
+        assert.strictEqual(a.x, b.x)
+        assert.strictEqual(b.x, 800)
+        assert.strictEqual(defaultLayout.rayM, 12)
+        assert.strictEqual(c.x, 750) //起點 (800, 600) 至 y=-90: 於乙外擴 60 之左下角 (790, 460) 處須在其左, 得落點 ≤750.7(每 10 像素一候選)
+    })
+
+    it('R-GC-SVG-01 陰影濾鏡之範圍為整張畫布(陰影之邊界已計入畫布尺寸): 寬高隨排版結果, 不隨截圖之比例; 無陰影者無濾鏡', function() {
+        for (let [w, h, blur] of [[1600, 900, 10], [800, 60, 10], [1600, 900, 60]]) {
+            let st = { ...defaultStyle, shadow: { ...defaultStyle.shadow, blur } }
+            let rs = []
+            let L = layout({ W0: w, H0: h, regions: rs, widths: new Map(), st, lay: defaultLayout })
+            let svg = genSvg({ L, regions: rs, st, W0: w, H0: h, b64: 'AA==' })
+            assert.ok(svg.includes(`<filter id="shot-shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="${L.w}" height="${L.h}" color-interpolation-filters="sRGB">`), svg.slice(0, 400))
+            //畫布含陰影之全部邊界(上下各 2.5 倍 blur)
+            assert.ok(L.oy >= blur * 2.5 - 4 && L.h - L.oy - h >= blur * 2.5 + 4, `${L.oy} ${L.h}`)
+            let svg0 = genSvg({ L, regions: rs, st: { ...st, shadow: null }, W0: w, H0: h, b64: 'AA==' })
+            assert.ok(!svg0.includes('filter'), svg0.slice(0, 400))
+        }
+    })
+
+    it('R-GC-SVG-01 style.shadow 之 dx、dy、blur、color、opacity 逐一寫入濾鏡', function() {
+        let st = { ...defaultStyle, shadow: { dx: 3, dy: 7, blur: 11, color: '#123456', opacity: 0.4 } }
+        let L = layout({ W0, H0, regions: [], widths: new Map(), st, lay: defaultLayout })
+        let svg = genSvg({ L, regions: [], st, W0, H0, b64: 'AA==' })
+        for (let s of ['<feGaussianBlur in="SourceAlpha" stdDeviation="11"/>', '<feOffset dx="3" dy="7" result="ob"/>', '<feFlood flood-color="#123456" flood-opacity="0.4"/>']) {
+            assert.ok(svg.includes(s), `${s} ${svg.slice(0, 600)}`)
+        }
+    })
+
     it('R-GC-LAYOUT-11 平分後無路可走之層改為靠近引線落點, 列為注意 TIER_NEAR', function() {
         //兩框集中於右上: 平分時左端之標籤之引線過於平躺(超過 maxSlope) → 該層改為靠近落點
         let L = lay([R('甲', 1400, 150, 1480, 200), R('乙', 1500, 150, 1580, 200)])
@@ -231,7 +378,7 @@ describe('unit-layout', function() {
         let t = svg.match(/<text[^>]*>([^<]*)<\/text>/)
         assert.ok(t, svg)
         assert.ok(!/[<>"']/.test(t[1]) && !/&(?!#x[0-9A-F]+;|[a-z]+;)/i.test(t[1]), t[1]) //文字內無未跳脫之 < > " ' &
-        assert.ok(/font-family="Microsoft JhengHei, 微軟正黑體, sans-serif"/.test(svg))
+        assert.ok(/font-family="&#x22;Microsoft JhengHei&#x22;, 微軟正黑體, sans-serif"/.test(svg.replace(/&#x([0-9A-F]{4});/g, (s, h) => String.fromCharCode(parseInt(h, 16)))))
         assert.ok(/stroke="#FF0606"/.test(svg))
     })
 

@@ -1,4 +1,3 @@
-import fs from 'fs'
 import path from 'path'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
@@ -7,6 +6,8 @@ import mkErr from './mkErr.mjs'
 import waitSettle from './waitSettle.mjs'
 import measureInPage from './measureInPage.mjs'
 import pngSize from './pngSize.mjs'
+import shotHashOf from './shotHashOf.mjs'
+import { stageFiles } from './stageFiles.mjs'
 
 
 //find.fn 先於 Node 端以 page.evaluate(fn, arg) 執行(Playwright 之公開機制, 套件內不動態執行字串), 換為 { rect } 葉; 其餘轉為純資料
@@ -55,8 +56,9 @@ async function resolveFind(page, f, p) {
 }
 
 
-//取景(R-GC-CAP-01): 開頁 → open → 停放滑鼠 → 穩定等待 → 量框 → afterCapture → 寫 shots/<名稱>.png 與 data/<名稱>.json
+//取景(R-GC-CAP-01): 開頁 → open → 停放滑鼠 → 穩定等待 → 量框 → afterCapture → 截圖與資料檔寫為暫存檔(該圖繪製成功後才就位, R-GC-OUT-01)
 //  觀察回調: view-open、shot、measured { view, region }、captured(另見 waitSettle)
+//  回 [{ fp, tmp }, { fp, tmp }], 依序為資料檔、截圖(就位亦依此序: 其間中斷時, 新資料檔之指紋與舊截圖不符而可辨出)
 async function captureView({ browser, cfg, v, trace, log, warn }) {
     let pv = `conf.views[${v.idx}]`
     let page = null
@@ -66,10 +68,21 @@ async function captureView({ browser, cfg, v, trace, log, warn }) {
     catch (err) {
         throw mkErr('E_OPEN', `openPage failed: ${pv}`, err)
     }
-    if (!page || !isUsableFun(page.screenshot) || !isUsableFun(page.evaluate) || !isUsableFun(page.viewportSize)) {
+    if (!page) {
         throw mkErr('E_OPEN', `openPage must resolve to a page: ${pv}`)
     }
     try {
+        //頁面之方法: 缺者與讀取拋錯者同為不合之頁面
+        let okPage = false
+        try {
+            okPage = isUsableFun(page.screenshot) && isUsableFun(page.evaluate) && isUsableFun(page.viewportSize)
+        }
+        catch (err) {
+            throw mkErr('E_OPEN', `openPage must resolve to a page: ${pv}`, err)
+        }
+        if (!okPage) {
+            throw mkErr('E_OPEN', `openPage must resolve to a page: ${pv}`)
+        }
         try {
             await v.open(page, cfg.env.helpers)
         }
@@ -79,7 +92,14 @@ async function captureView({ browser, cfg, v, trace, log, warn }) {
         if (trace) {
             trace('view-open', { view: v.name })
         }
-        let vp = page.viewportSize()
+        let vp = null
+        try {
+            let s = page.viewportSize()
+            vp = s ? { width: s.width, height: s.height } : null
+        }
+        catch (err) {
+            throw mkErr('E_OPEN', `reading the viewport failed: ${pv}`, err)
+        }
         if (!vp) {
             throw mkErr('E_OPEN', `page must have a fixed viewport: ${pv}`)
         }
@@ -136,12 +156,13 @@ async function captureView({ browser, cfg, v, trace, log, warn }) {
                 throw mkErr('E_OPEN', `afterCapture failed: ${pv}`, err)
             }
         }
-        let out = { name: v.name, shot: `shots/${v.name}.png`, size: { width: vp.width, height: vp.height }, regions }
-        let fpShot = path.join(cfg.dirs.shot, `${v.name}.png`)
-        let fpData = path.join(cfg.dirs.data, `${v.name}.json`)
+        let out = { name: v.name, shot: `shots/${v.name}.png`, shotHash: shotHashOf(shot), size: { width: vp.width, height: vp.height }, regions }
+        let staged = null
         try {
-            fs.writeFileSync(fpShot, shot)
-            fs.writeFileSync(fpData, JSON.stringify(out, null, 2), 'utf8')
+            staged = stageFiles([
+                { fp: path.join(cfg.dirs.data, `${v.name}.json`), data: JSON.stringify(out, null, 2) },
+                { fp: path.join(cfg.dirs.shot, `${v.name}.png`), data: shot },
+            ])
         }
         catch (err) {
             throw mkErr('E_FS', `writing captured files failed: ${pv}`, err)
@@ -149,7 +170,8 @@ async function captureView({ browser, cfg, v, trace, log, warn }) {
         if (trace) {
             trace('captured', { view: v.name })
         }
-        log('capture', { view: v.name, regions: regions.map((r) => ({ label: r.label, box: r.box })) })
+        log('capture', { view: v.name, regions: regions.map((r) => ({ label: r.label, box: { ...r.box } })) })
+        return staged
     }
     finally {
         try {

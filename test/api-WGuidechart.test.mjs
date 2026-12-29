@@ -462,9 +462,18 @@ describe('api-WGuidechart', function() {
         fs.mkdirSync(path.join(dirWork, 'shots'), { recursive: true })
         let head = fs.readFileSync(ref.res[0].files.shot).subarray(0, 33) //簽章＋IHDR 區塊, 無 IDAT／IEND
         fs.writeFileSync(path.join(dirWork, 'shots', 'demo-main.png'), head)
-        fs.copyFileSync(ref.res[0].files.data, path.join(dirWork, 'data', 'demo-main.json'))
+        let d = readJson(ref.res[0].files.data)
+        let fpData = path.join(dirWork, 'data', 'demo-main.json')
+        fs.writeFileSync(fpData, JSON.stringify(d))
         let lc = makeLauncher()
-        let e = await rejectOf(WGuidechart({ ...ref.conf, dirWork, env: { launchBrowser: lc.launchBrowser } }))
+        let run = () => rejectOf(WGuidechart({ ...ref.conf, dirWork, env: { launchBrowser: lc.launchBrowser } }))
+        let e0 = await run() //有指紋者於起瀏覽器前即辨出
+        assert.strictEqual(e0.code, 'E_DATA')
+        assert.strictEqual(e0.message, 'screenshot is not the one the data file was captured with, run with opt.capture: conf.views[0]')
+        assert.deepStrictEqual(lc.st, { launched: 0, closed: 0 })
+        delete d.shotHash //沒有指紋之舊資料檔: 由解碼辨出
+        fs.writeFileSync(fpData, JSON.stringify(d))
+        let e = await run()
         assert.strictEqual(e.code, 'E_DATA')
         assert.strictEqual(e.message, 'screenshot cannot be decoded: conf.views[0]')
         assert.deepStrictEqual(lc.st, { launched: 1, closed: 1 })

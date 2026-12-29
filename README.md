@@ -42,7 +42,7 @@ npm i w-guidechart
 npm i w-playwright
 ```
 
-1. **瀏覽器之啟動工具**:`w-playwright` 由使用端安裝(本套件不依賴它);其 `dependencies` 以精確版本帶入 `playwright-core` 1.64.1,使用端不需、也不應另裝 `playwright` 或 `playwright-core`,更**不要用 `npx playwright install`**(依賴樹中他版被提升時會下載到不同版本之瀏覽器)。
+1. **瀏覽器之啟動工具**:`w-playwright` 由使用端安裝(本套件不依賴它);其 `dependencies` 以精確版本帶入對應之 `playwright-core`(版本見所安裝之 `w-playwright` 之 `package.json`),使用端不需、也不應另裝 `playwright` 或 `playwright-core`,更**不要用 `npx playwright install`**(依賴樹中他版被提升時會下載到不同版本之瀏覽器)。
 2. **受管瀏覽器之取得**(預設無頭,用 Playwright 之 headless shell):於使用端程式內執行一次 `await wpw.ensureChromium()`;需完整 Chromium 時 `await wpw.ensureChromium({ kind: 'chromium' })`。`w-playwright` 預設不自動下載(未安裝而啟動即 `E_BROWSER_MISSING`),亦可於啟動時給 `autoInstall: true`。
 3. **離線環境**:於可連網之機器以同版 `w-playwright` 執行 `ensureChromium()`,把 Playwright 之瀏覽器資料夾(Windows 預設 `%LOCALAPPDATA%\ms-playwright`)複製至目標機,並以環境變數 `PLAYWRIGHT_BROWSERS_PATH` 指向該資料夾;**此變數須在載入 `w-playwright` 之前設定**(執行期改動不生效)。
 4. **用真 Chrome／Edge 者須自行安裝 Google Chrome／Microsoft Edge**(`wpw.launchChromium({ channel: 'chrome' })`,Edge 為 `'msedge'`);`wpw.findSystemChrome()` 只以檔案存在判定其位置,不啟動、不代表可啟動。
@@ -123,31 +123,33 @@ console.log(res.map((r) => r.name), res[0].issues.length)
 }
 ```
 
-- `find`:`{ sel }`(第一個可見之符合元素)、`{ at: [x, y], minW?, minH? }`(該點之元素往上第一個寬高皆達門檻之祖先)、`{ fn, arg? }`(於頁面內執行之函數,回傳 `{ x1, y1, x2, y2 }` 或 null)、`{ union: [find, ...] }`(聯集;任一成員量不到即量不到);另可帶 `mode: 'fit' | 'box'`(`fit` 為可見內容之聯集,不含空白;`box` 為元素外框;元素本身無子內容者如 canvas 須用 `box`)與 `pad`(外擴像素,預設 fit 6、box 與 fn 2)。
+- `find`:`{ sel }`(第一個可見之符合元素)、`{ at: [x, y], minW?, minH? }`(該點之元素往上第一個寬高皆達門檻之祖先)、`{ fn, arg? }`(於頁面內執行之函數,回傳 `{ x1, y1, x2, y2 }` 或 null)、`{ union: [find, ...] }`(聯集;任一成員量不到即量不到);另可帶 `mode: 'fit' | 'box'`(預設 `fit`,為可見內容之聯集,不含空白,亦不含被元素內之裁切容器〔`overflow` 非 `visible`,或 `contain` 含 `paint`〕遮去之部分,故單行截斷之文字只框到看得見處;`box` 為元素外框;元素本身無子內容者如 canvas 須用 `box`)與 `pad`(外擴像素,預設 fit 6、box 與 fn 2;聯集只用最外層者)。聯集之成員未給 `mode` 者沿用其所屬聯集之 `mode`(逐層;最外層未給即 `fit`),自己給者用自己之值。
 - `style`(全域 → 各圖):`frame`、`frameW`、`lead`、`leadW`、`font`、`fs`、`textColor`、`shadow`(`null` 為不加,物件則逐鍵合併);預設見 `WGuidechart.defaultStyle`。
-- `layout`(全域 → 各圖):`ext`、`spread`、`edge`、`minGap`、`join`、`gapTop`、`gapBot`、`tierGap`、`sideEdges`、`maxSlope`、`rayM`、`crossPen`、`penRight`、`penLeft`、`nearM`、`nearPen`、`movePen`、`orderPen`、`framePen`、`sideGap`、`lineGap`、`pad`、`base`、`margin`、`canvasW`;預設見 `WGuidechart.defaultLayout`。
-- 功能區之覆寫:`side`(`top`、`bottom`、`left`、`right`)、`ax`(0～1)、`anchor: { edge, at }`、`tier`(0～3)、`x`、`dx`、`join`(`l`、`r`、`auto`)。
+- `layout`(全域 → 各圖):`ext`、`spread`、`edge`、`minGap`、`join`、`gapTop`、`gapBot`、`tierGap`、`sideEdges`、`maxSlope`、`rayM`、`crossPen`、`penRight`、`penLeft`、`nearM`、`nearPen`、`movePen`、`orderPen`、`framePen`、`sideGap`、`lineGap`、`pad`、`base`、`margin`、`canvasW`;預設見 `WGuidechart.defaultLayout`。其中 `rayM` 只用於估算各標籤引線之落點(引線與其他框之最小距離):落點決定單獨一個或靠近落點排列之標籤位置、同層之起始順序,以及過擠而逐一換至下方時之先後;不決定側別,實際選引線時該距離固定為 6。
+- 功能區之覆寫:`side`(`top`、`bottom`、`left`、`right`)、`ax`(0～1)、`anchor: { edge, at }`、`tier`(0～3)、`x`(水平線左端,截圖座標)、`dx`(自動位置再位移)、`join`(`l`、`r`、`auto`)。`anchor` 與 `ax` 並給時用 `anchor`,`x` 與 `dx` 並給時用 `x`。左右側(`side` 為 `left`、`right`)之 `ax`、`anchor`、`x`、`dx` 同樣生效;左右側只有 1 層且引線固定接於水平線靠截圖之端,故 `tier` 1 以上與指定另一端之 `join` 無作用,列為注意 `OVERRIDE_UNUSED`。
 - `capture`:`mousePark`(預設 `[1000, 4]`,`null` 為不停放)、`settle`(`'stable'` 預設:字型就緒、雙 rAF 後連續兩次截圖相同才取景;`'fonts'`:只等字型就緒與雙 rAF,供持續動畫之頁面)、`settleMs`(穩定等待之上限,預設 5000;逾時 reject `E_SETTLE`)。
 - `opt`:`capture`、`names`(只處理之圖名;未給＝全部、`[]`＝零張、無效＝拒)、`debug`(警告被改用預設之鍵)、`funLog(label, info)`(進度 `capture`、`render` 與警告 `warn`;預設不輸出)、`onTrace(e)`(觀察回調,事件見下)。
 
 ## 輸入之檢測
 - 全部輸入先檢完才建資料夾與起瀏覽器;必給鍵(`dirWork`、`env.launchBrowser`、`views[].name`、`open`、`regions`、`label`、`find`)無效即 reject `E_ARG`,訊息只帶路徑索引,不回顯值。
 - 選填鍵(`style`、`layout`、`capture`、功能區之覆寫、`opt` 各鍵除 `names`)無效時視為未給、改用預設;`opt.debug` 為 true 時經 `funLog('warn', { msg })` 或 `console.warn` 警告(不含值)。數字類收數字字串並轉為數值後使用。`opt.capture` 無效時改用預設 `false`(只繪製,不開頁、不寫截圖與資料檔,不擴大寫入或執行範圍)。
-- 例外(給了而無效即 reject `E_ARG`,先於建資料夾、開頁與寫檔;未給即 `undefined`、`null` 取預設):①`conf.dirPng` 決定 png 之寫入位置,預設 `<dirWork>/png`;②`opt.names` 決定處理哪些圖(寫入與執行範圍),預設全部圖——無效時若改處理全部圖,會對未被選取之圖開頁、執行其 `open` 並覆寫其輸出;③`opt` 本身:含 `opt.names` 此例外之鍵,故給了而非一般物件(陣列、函數、數字、字串、`0`、空字串、`false`、類別實例等)即 reject `invalid opt: must be a readable object`。`opt.names` 須為元素皆非空字串之陣列,三態有別:**未給(`undefined`、`null`)＝全部圖;空陣列 `[]` ＝零張圖**(依字面「沒有要處理的圖」:不起瀏覽器、不開頁、不執行任何圖之 `open`、不建資料夾、不寫任何檔,回傳 `[]`,取景與只繪製皆然;`conf` 仍先檢測);**無效＝拒**。
+- 例外(給了而無效即 reject `E_ARG`,先於建資料夾、開頁與寫檔;未給即 `undefined`、`null` 取預設):①`conf.dirPng` 決定 png 之寫入位置,預設 `<dirWork>/png`;②`opt.names` 決定處理哪些圖(寫入與執行範圍),預設全部圖——無效時若改處理全部圖,會對未被選取之圖開頁、執行其 `open` 並覆寫其輸出;③`opt` 本身:含 `opt.names` 此例外之鍵,故給了而非一般物件(陣列、函數、數字、字串、`0`、空字串、`false`、類別實例等)即 reject `invalid opt: must be a readable object`。`opt.names` 須為元素皆非空字串之陣列,三態有別:**未給(`undefined`、`null`)＝全部圖;空陣列 `[]` ＝零張圖**(依字面「沒有要處理的圖」:不起瀏覽器、不開頁、不執行任何圖之 `open`、不建資料夾、不寫任何檔,回傳 `[]`,取景與只繪製皆然;`conf` 仍先檢測,有效時不送任何事件與警告);**無效＝拒**(元素無效者之訊息指到第一個無效之索引,如 `invalid opt.names[1]: must be a non-empty string`)。`conf.dirPng` 另不得與 `<dirWork>/shots` 為同一位置或互為上下層(依實際位置判,含大小寫與目錄連結;兩夾之 png 同名,成品圖會取代截圖),違者 reject `invalid conf.dirPng: must be separate from the shots folder in conf.dirWork`;`<dirWork>` 下之其他資料夾與 `<dirWork>` 之外皆可。
+- 陣列(`views`、`regions`、`union`、`at`、`crop`、`mousePark`、`names`)只認自有之元素:空洞與只在原型上之索引為無效元素。
 - 路徑(`dirWork`、`dirPng`)以 wsemi `chkPath` 判定(非空字串、不含 NUL),另限至多 4096 字元;無效時之訊息為其二分(`must be a non-empty string`、`must not contain a NUL character`)與本套件之長度上限(`must be at most 4096 characters`)。
 - `conf` 與 `opt` 內之物件一律經 wsemi `getOptReader` 讀取:只讀**自有屬性**(繼承自原型之鍵視為未給;Proxy 只觸發 `getOwnPropertyDescriptor` 陷阱),每鍵只取一次(同一物件被多處引用亦然)。
 - 物件類之輸入(`conf`、`env`、`style`、`shadow`、`layout`、`capture`、`views[]`、`regions[]`、`find`、`anchor`、`opt`,以及 `find.arg` 內之物件)須為一般物件:原型為 `Object.prototype` 或 `null`(含他 realm 之原生 Object 原型),以 wsemi `isPlainObj` 判定,不讀 `Symbol.toStringTag`;陣列、Date、Map、類別實例、函數皆不是一般物件。
-- 顏色只收 `#rgb`、`#rrggbb` 與英文色名;字型名稱不得含引號與 `<>&;\`;標籤與字型只收 XML 容許且非控制字元之碼點(C0／C1 控制字元、U+FFFE／U+FFFF、孤立代理字元皆拒)。
+- 顏色只收 `#rgb`、`#rrggbb` 與 CSS 色名(148 個具名顏色與 `transparent`、`currentcolor`,不分大小寫);字型名稱不得含引號與 `<>&;\`,一律視為單一字型名稱(含逗號者亦然),只有 `monospace`、`sans-serif` 等通用關鍵字以關鍵字使用;標籤與字型只收 XML 容許且非控制字元之碼點(C0／C1 控制字元、U+FFFE／U+FFFF、孤立代理字元皆拒)。
 - `find.arg` 只收可傳入頁面之值:原始值(含 NaN、±Infinity、-0、BigInt)、陣列、一般物件、Date;含存取器、循環參照、函數或其他物件者視為未給。套件以其快照傳入頁面,並以帶型別之快照核對 find 是否已變更(檢測時不呼叫其 `toJSON` 或 getter)。
-- 函數類之輸入(`env.launchBrowser`、`views[].open`、`find.fn`、`env.openPage`、`env.afterCapture`、`opt.funLog`、`opt.onTrace`)與注入之瀏覽器、頁面之方法(`newPage`、`close`、`screenshot`、`evaluate`、`viewportSize`):**async generator 函數**(呼叫只回傳產生器物件,函式體不執行)與**讀取即拋錯之函數**(已撤銷之函數 Proxy 等)雖 `typeof` 為 `'function'`,皆不視為函數——必給鍵 reject `E_ARG`,選填鍵視為未給(`opt.debug` 時警告),瀏覽器之方法 reject `E_BROWSER`,頁面之方法 reject `E_OPEN`。`function*` 視為函數,惟其呼叫同樣不執行函式體,勿用作回呼。
+- 函數類之輸入(`env.launchBrowser`、`views[].open`、`find.fn`、`env.openPage`、`env.afterCapture`、`opt.funLog`、`opt.onTrace`)與注入之瀏覽器、頁面之方法(`newPage`、`close`、`screenshot`、`evaluate`、`viewportSize`):**generator 函數**(`function*`、`async function*`;呼叫只回傳產生器物件,函式體不執行)與**讀取即拋錯之函數**(已撤銷之函數 Proxy 等)雖 `typeof` 為 `'function'`,皆不視為函數——必給鍵 reject `E_ARG`,選填鍵視為未給(`opt.debug` 時警告),瀏覽器之方法 reject `E_BROWSER`,頁面之方法(含讀取該方法或呼叫 `viewportSize` 時拋錯者)reject `E_OPEN` 並關閉該頁。
 - `opt.funLog`、`opt.onTrace` 之拋錯與回傳之 rejection 皆被忽略,不影響流程。
 
 ## 輸出
+- 各圖之輸出檔於該圖之全部步驟成功後才一併就位(先寫為同資料夾之暫存檔,再以改名取代);任一步失敗者,該圖既有之檔不變,原本沒有者不留下。多張圖時先全部取景再逐圖繪製:取景階段失敗者各圖皆不更新,繪製階段失敗者只有先完成之圖已更新。
 - `<dirWork>/shots/<名稱>.png`:取景之截圖(不含紅框)。
-- `<dirWork>/data/<名稱>.json`:各功能區之框(只改排版設定時沿用,改了 `find` 即要求重新取景 `E_STALE`)。繪製時讀回並驗其格式與截圖(截圖須可完整解碼且尺寸相符),不合即 `E_DATA`。
+- `<dirWork>/data/<名稱>.json`:各功能區之框(只改排版設定時沿用,改了 `find` 即要求重新取景 `E_STALE`;`find.arg` 內物件之鍵之次序亦算在內,只調換次序亦須重新取景)。另記其截圖之內容指紋 `shotHash`;繪製時讀回並驗其格式與截圖(截圖須為同一次取景所得、可完整解碼且尺寸相符),不合即 `E_DATA`,重新取景(`opt.capture: true`)即可。沒有 `shotHash` 之舊資料檔只比尺寸。
 - `<dirWork>/data/<名稱>.layout.json`:`{ name, w, h, issues, notes, decisions }`。
 - `<dirWork>/svg/<名稱>.svg`、`<dirPng>/<名稱>.png`(`dirPng` 預設 `<dirWork>/png`)。
-- `issues`(問題,圖照常輸出):`BOX_TOO_CLOSE`、`LABEL_OVERLAP`、`LEAD_THROUGH_LABEL`、`LEAD_CROSS`、`LEAD_COVERS_TEXT`、`LINE_OUT_OF_BAND`、`NO_PATH`、`TIER_OVERFLOW`、`CANVAS_TOO_WIDE`;`notes`(注意):`LEAD_THROUGH_BOX`(無法自動排入而穿框)、`TIER_NEAR`(該層改為靠近引線落點)、`FONT_FALLBACK`(字型不在)。
+- `issues`(問題,圖照常輸出):`BOX_TOO_CLOSE`、`LABEL_OVERLAP`、`LEAD_THROUGH_LABEL`、`LEAD_CROSS`、`LEAD_COVERS_TEXT`、`LINE_OUT_OF_BAND`、`NO_PATH`、`TIER_OVERFLOW`、`CANVAS_TOO_WIDE`;`notes`(注意):`LEAD_THROUGH_BOX`(無法自動排入而穿框)、`TIER_NEAR`(平分間距後有引線無路可走,該側〔上方或下方〕之各層改為靠近引線落點)、`OVERRIDE_UNUSED`(左右側不適用之 `tier`、`join`)、`FONT_FALLBACK`(字型不在)。同一功能區之 `NO_PATH` 只列一則。
 
 ## 失敗通道
 一律 reject 帶 `code` 之 `Error`:`E_ARG`、`E_VIEW_NOT_FOUND`、`E_BROWSER`、`E_OPEN`、`E_SETTLE`、`E_BOX_NOT_FOUND`、`E_NOT_CAPTURED`、`E_STALE`、`E_DATA`、`E_CROP`、`E_FS`。使用端回呼與瀏覽器之錯誤經 wsemi `maskDiagErr` 遮去網址內之帳密後掛為 `cause`。已啟動之瀏覽器於成功與失敗時皆恰關閉一次(輸入無效、只繪製而資料檔不合者不啟動瀏覽器)。
@@ -162,9 +164,26 @@ console.log(res.map((r) => r.name), res[0].issues.length)
 - 字寬以繪製時之瀏覽器量測,字型不在時以替代字型量測並列注意 `FONT_FALLBACK`;以 Inkscape 開啟 svg 時之字寬可能不同。
 - 頁面之 `deviceScaleFactor` 須為 1(截圖與視窗尺寸不同即 reject)。截圖帶 ICC 時裁切會轉色;以 Chromium 為準。
 - 每圖功能區建議 ≤10(4 層上限;實測 Node 端之排版於合成案 n=6～16 約 0.1～1.0 秒,不隨 n 單調增加;n≥12 之合成案會有排不下之問題)。
+- `find` 之 `fit` 只扣除 `overflow` 與 `contain`(`paint`、`content`、`strict`,以及 `content-visibility: auto`)所裁切之部分,不計 `clip-path`、`mask` 所遮去者;框過大時改以 `fn` 自行回傳範圍。
 - 只在 Windows 11 實跑,未驗證非 Windows。
 
 ## Breaking changes
+### 晚於 1.0.59 之版本
+每條依序為改前、改後、使用端須改之處;未列者行為不變,1.0.59 所取景之資料檔可續用(下列第 3 條除外)。
+1. **輸出檔之就位**:改前,取景一完成即覆寫截圖與資料檔,其後之步驟失敗時舊檔已被取代;改後,該圖全部步驟成功才一併就位,失敗時既有之檔不變。須改:取景成功而繪製失敗(如 `E_CROP`)後,不可再以只繪製接續該次之截圖,修正後重新取景。輸出位置為檔案連結者改為 reject `E_FS`,請改用實體檔(資料夾之連結不受影響)。
+2. **截圖與資料檔須為同一次取景所得**:改前只比尺寸;改後另比內容指紋,不符即 `E_DATA`。須改:取景後自行修改或替換 `shots/` 內之圖者,改於 `open` 內處理畫面再取景。
+3. **聯集之 `mode`**:改前,成員未給 `mode` 者一律為 `fit`,外層之 `mode` 無作用;改後沿用外層。須改:聯集外層給 `mode: 'box'` 者,既有資料檔為 `E_STALE`,重新取景一次;要維持原框者於各成員明給 `mode: 'fit'`。
+4. **`fit` 不含被裁切之部分**:改前,單行截斷之文字等以未截斷之寬度計而框過大;改後只框看得見處。須改:重新取景後框會變小,不需改設定。
+5. **左右側之覆寫**:改前,`side` 為 `left`、`right` 時 `ax`、`anchor`、`x`、`dx` 無作用;改後生效,不適用者列 `OVERRIDE_UNUSED`。須改:原本給了而未見作用之值,不需要者刪除。
+6. **`NO_PATH` 與同層之排法**:改前,無路可走之功能區列兩則 `NO_PATH`,並使同側之其他標籤改為靠近落點(`TIER_NEAR`);改後列一則,其他標籤維持平分。須改:依 `issues` 之筆數判斷者。
+7. **`conf.dirPng` 與 `shots` 夾重疊即拒**:改前,`dirPng` 為 `<dirWork>`、`<dirWork>/shots` 或其下者可執行(為 `shots` 時成品圖取代截圖,其後只繪製即失敗);改後 reject `E_ARG`。須改:改用 `<dirWork>/png`(預設)或他處。
+8. **顏色**:改前,任何 3～20 個英文字母皆收(瀏覽器不認得者畫不出來);改後只收 CSS 色名,其餘(含 `none`、`inherit`)改用預設並於 `opt.debug` 時警告。須改:以 `none` 隱藏框線或引線者改用 `transparent`。
+9. **字型名稱**:改前,量字寬以單一名稱、svg 以未加引號之清單解讀,含逗號者或通用關鍵字之字寬與實繪不同;改後兩者皆為單一名稱(通用關鍵字除外)。須改:以逗號列多個字型者,改給單一字型。
+10. **generator 函數**:改前,`function*` 視為函數而函式體靜默不執行;改後不視為函數(必給鍵 `E_ARG`,選填鍵視為未給)。須改:改為一般函數或 `async` 函數。
+11. **`opt.names` 之訊息**:元素無效時,由 `invalid opt.names: must be an array of non-empty strings` 改為指到索引之 `invalid opt.names[1]: must be a non-empty string`;`names: []` 不再送警告。須改:比對訊息全文者;依 `code` 判斷者不受影響。
+12. **陣列之元素只讀自有者**:只以 Proxy 之 `get` 陷阱提供元素之陣列,其元素為無效。須改:改傳一般陣列。
+
+### 較早之版本
 只列無效或非常態輸入之處置改變;有效輸入(一般物件之自有資料屬性)之行為與輸出不變。
 - **conf.dirPng 給了而無效即拒**:非字串、空字串、含 NUL、超過 4096 字元或讀取拋錯者,由「改用預設 `<dirWork>/png`(`opt.debug` 時警告)」改為 reject `E_ARG`(訊息見下條),先於建資料夾與起瀏覽器;`null` 仍為未給。
 - **opt.names 給了而無效即拒**:非陣列、含非字串或空字串之元素、有空洞、讀取拋錯者,由「改用預設(處理全部圖並覆寫其輸出,`opt.debug` 時警告)」改為 reject `E_ARG` `invalid opt.names: must be an array of non-empty strings`;`undefined`、`null` 仍為未給(全部圖)。`opt.capture` 維持:無效時改用預設 `false`(只繪製)。

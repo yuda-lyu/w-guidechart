@@ -5,7 +5,8 @@
 //  { at: [x, y], minW, minH, mode, pad }     該點之元素往上第一個寬高皆達門檻之祖先
 //  { rect: {x1,y1,x2,y2}, pad }              Node 端先以 page.evaluate(find.fn, find.arg) 得出之矩形
 //  { union: [find, ...], mode, pad }         各者之聯集(任一成員量不到即整個量不到)
-//  mode: 'fit'(取可見內容之聯集, 不含空白) | 'box'(元素之外框); pad: 外擴之像素(只用最外層者)
+//  mode: 'fit'(取可見內容之聯集, 不含空白, 亦不含被裁切容器遮去之部分) | 'box'(元素之外框); pad: 外擴之像素(只用最外層者)
+//    聯集之成員各帶其生效之 mode(未給者於 Node 端已沿用其所屬聯集者)
 //回傳 { box: { x1, y1, x2, y2 } }(視窗座標, 已含內距並夾於視窗內, 距視窗邊至少 3) 或 { box: null, why: 'selector' | 'none' | 'empty' }
 function measureInPage(find) {
     let VW = window.innerWidth
@@ -30,6 +31,59 @@ function measureInPage(find) {
     let clipV = function(r) {
         return r ? { x1: Math.max(0, r.x1), y1: Math.max(0, r.y1), x2: Math.min(VW, r.x2), y2: Math.min(VH, r.y2) } : null
     }
+    //元素之裁切資訊(每元素只算一次): box 為其 overflow 或 contain 之 paint 裁切之範圍(內距框, 不含捲軸; 逐軸, 不裁切之軸為無限)或 null;
+    //  pos 為其定位方式('absolute'、'fixed' 或 ''); abs、fix 為其是否為絕對定位、固定定位之後代之包含塊
+    let infos = new Map()
+    let infoOf = function(e) {
+        let v = infos.get(e)
+        if (v) {
+            return v
+        }
+        let cs = getComputedStyle(e)
+        let flat = cs.display === 'inline' || cs.display === 'contents'
+        let isSvg = e.tagName.toLowerCase() === 'svg' && !e.ownerSVGElement
+        //overflow 與 contain 不適用於行內(非置換)元素、不產生框者、表格之列與欄, 以及 svg 內之元素
+        let use = isSvg || (!(e instanceof SVGElement) && !flat && !/^table-(row|column|header|footer)/.test(cs.display))
+        //contain 之 paint(含 content、strict)與 content-visibility: auto 於 overflow 為 visible 時亦裁切兩軸
+        let cp = use && (/paint|strict|content/.test(cs.contain) || cs.contentVisibility === 'auto')
+        let cx = cp || (use && cs.overflowX !== 'visible')
+        let cy = cp || (use && cs.overflowY !== 'visible')
+        let box = null
+        if (cx || cy) {
+            let r = e.getBoundingClientRect()
+            //clientLeft、clientWidth 等為未縮放之值, 依外框之比例換算
+            let kx = e.offsetWidth > 0 ? r.width / e.offsetWidth : 1
+            let ky = e.offsetHeight > 0 ? r.height / e.offsetHeight : 1
+            let x1 = r.left + e.clientLeft * kx
+            let y1 = r.top + e.clientTop * ky
+            box = { x1: cx ? x1 : -Infinity, y1: cy ? y1 : -Infinity, x2: cx ? x1 + e.clientWidth * kx : Infinity, y2: cy ? y1 + e.clientHeight * ky : Infinity }
+        }
+        let fix = !flat && ([cs.transform, cs.translate, cs.rotate, cs.scale, cs.perspective, cs.filter, cs.backdropFilter].some(function(s) {
+            return !!s && s !== 'none'
+        }) || /transform|translate|rotate|scale|perspective|filter/.test(cs.willChange) || /paint|layout|strict|content/.test(cs.contain) || cs.contentVisibility === 'auto')
+        let pos = cs.display !== 'contents' && (cs.position === 'absolute' || cs.position === 'fixed') ? cs.position : ''
+        v = { box, pos, fix, abs: fix || (cs.display !== 'contents' && cs.position !== 'static') }
+        infos.set(e, v)
+        return v
+    }
+    //矩形 r 扣除 root 以內會裁切它之祖先所遮去者: e 為該矩形之元素(文字則為其所在元素, own 為 true, 該元素本身亦裁切其文字);
+    //  絕對、固定定位者只受其包含塊以上之祖先裁切, 其間之祖先略過; root 本身另以外框計
+    let clipA = function(r, e, own, root) {
+        let c = r
+        let need = own ? '' : infoOf(e).pos
+        let a = own ? e : e.parentElement
+        while (a && a !== root) {
+            let v = infoOf(a)
+            if (need === '' || (need === 'absolute' ? v.abs : v.fix)) {
+                if (v.box) {
+                    c = { x1: Math.max(c.x1, v.box.x1), y1: Math.max(c.y1, v.box.y1), x2: Math.min(c.x2, v.box.x2), y2: Math.min(c.y2, v.box.y2) }
+                }
+                need = v.pos
+            }
+            a = a.parentElement
+        }
+        return c
+    }
     //可見內容之聯集: 文字、替換元素(圖片、svg、canvas、輸入框)、字型圖示, 以及有底色、漸層底、邊框或陰影而小於容器一半之元素
     let fitOf = function(root) {
         let rr = root.getBoundingClientRect()
@@ -46,7 +100,7 @@ function measureInPage(find) {
             let crs = rg.getClientRects()
             for (let i = 0; i < crs.length; i++) {
                 if (crs[i].width > 0 && crs[i].height > 0) {
-                    rs.push(toR(crs[i]))
+                    rs.push(clipA(toR(crs[i]), n.parentElement, true, root))
                 }
             }
         }
@@ -65,10 +119,10 @@ function measureInPage(find) {
             //分隔線(高或寬不足 4 像素)不算內容, 否則框會被拉至整列寬; 字型圖示(<i>、mdi)以 ::before 繪製, 無文字節點, 須另計
             let icon = tag === 'i' || /\bmdi\b|\bv-icon\b/.test(typeof e.className === 'string' ? e.className : '')
             if (tags.indexOf(tag) >= 0 || icon || (deco && r.width * r.height < area * 0.5 && r.width > 3 && r.height > 3)) {
-                rs.push(toR(r))
+                rs.push(clipA(toR(r), e, false, root))
             }
         }
-        //只計容器內之部分
+        //只計容器內之部分(完全被遮去者寬或高不為正, 於此排除)
         let cut = []
         for (let j = 0; j < rs.length; j++) {
             let c = { x1: Math.max(rs[j].x1, rr.left), y1: Math.max(rs[j].y1, rr.top), x2: Math.min(rs[j].x2, rr.right), y2: Math.min(rs[j].y2, rr.bottom) }

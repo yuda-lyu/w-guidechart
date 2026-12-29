@@ -13,9 +13,13 @@ rollupFiles({ //rollupFiles預設會clean folder
     globals: {
         'fs': 'fs',
         'path': 'path',
+        'os': 'os',
+        'crypto': 'crypto',
     },
     external: [ //Node 內建模組; 瀏覽器由使用端注入, 執行期不依 playwright
         'fs',
         'path',
+        'os',
+        'crypto',
     ],
 })
