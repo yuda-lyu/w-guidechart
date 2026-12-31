@@ -1,3 +1,4 @@
+import isu8arr from 'wsemi/src/isu8arr.mjs'
 import mkErr from './mkErr.mjs'
 import waitFontsInPage from './waitFontsInPage.mjs'
 import waitFramesInPage from './waitFramesInPage.mjs'
@@ -55,7 +56,7 @@ async function waitSettle(page, { settle, settleMs, trace, view, idx }) {
         if (b === DEAD) {
             throw timeout()
         }
-        if (!(b instanceof Uint8Array)) {
+        if (!isu8arr(b)) {
             throw mkErr('E_BROWSER', `page.screenshot must resolve to a Buffer: conf.views[${idx}]`)
         }
         return b

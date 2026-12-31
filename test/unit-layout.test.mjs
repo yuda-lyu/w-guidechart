@@ -263,6 +263,30 @@ describe('unit-layout', function() {
         assert.deepStrictEqual(codes(L.notes).filter((c) => c === 'TIER_NEAR'), ['TIER_NEAR'])
     })
 
+    it('R-GC-CHECK-01 decisions 照抄為覆寫值不產生任何警告; 無路可走者沒有選定之起點, 不列 anchor, 其餘各鍵照列', function() {
+        let stuck = { side: 'top', anchor: { edge: 'bottom', at: 0.5 } } //強制上方而起點在底緣
+        for (let [tag, regions, lost] of [
+            ['x 固定於遠端', [R('甲', 100, 100, 200, 200, { x: 1500 }), R('乙', 300, 100, 400, 200)], '甲'],
+            ['上下方皆到不了', [R('甲', 300, 200, 600, 400, stuck), R('乙', 700, 200, 1000, 400)], '甲'],
+            ['左右側與下方', [R('甲', 300, 200, 600, 400, { side: 'left' }), R('乙', 700, 200, 1000, 400, { side: 'right' }), R('丙', 700, 600, 1000, 700, { side: 'bottom', tier: 1 })], null],
+        ]) {
+            let L = lay(regions)
+            assert.deepStrictEqual(codes(L.issues).filter((c) => c === 'NO_PATH'), lost ? ['NO_PATH'] : [], tag)
+            for (let d of L.decisions) {
+                assert.deepStrictEqual(Object.keys(d), ['label', 'side', 'tier', ...(d.label === lost ? [] : ['anchor']), 'x', 'len', 'join'], `${tag} ${d.label}`)
+            }
+            let P = parseConf({ dirWork: 'x', env: { launchBrowser: () => null }, views: [{ name: 'a', open: () => {}, regions: L.decisions.map((d) => ({ ...d, find: { sel: '#a' } })) }] }, { debug: true })
+            assert.deepStrictEqual([P.err, P.warns], [null, []], tag)
+            P.cfg.views[0].regions.forEach((r, k) => {
+                let { label, len, ...ovr } = L.decisions[k]
+                assert.deepStrictEqual(r.ovr, ovr, `${tag} ${label} ${len}`)
+            })
+        }
+        //起點之比例取至小數 2 位
+        let one = lay([R('甲', 700, 600, 1000, 700, { side: 'bottom', anchor: { edge: 'bottom', at: 0.876 } })])
+        assert.deepStrictEqual(one.decisions[0].anchor, { edge: 'bottom', at: 0.88 })
+    })
+
     it('R-GC-LAYOUT-11 TIER_NEAR 之訊息與實際範圍一致: 「該側」之全部層改為靠近落點, regions 為該側全部標籤; 另一側不受影響', function() {
         //上方兩層(tier 0、1)各二: 右上角密集之二(甲、乙, 第 0 層)平分後無路可走; 丙、丁(第 1 層)本可平分
         //戊、己置於另一側之兩端, 平分後仍有路可走; flip 為上下對調之同一組
@@ -312,7 +336,7 @@ describe('unit-layout', function() {
         let st = { ...defaultStyle, shadow: { dx: 3, dy: 7, blur: 11, color: '#123456', opacity: 0.4 } }
         let L = layout({ W0, H0, regions: [], widths: new Map(), st, lay: defaultLayout })
         let svg = genSvg({ L, regions: [], st, W0, H0, b64: 'AA==' })
-        for (let s of ['<feGaussianBlur in="SourceAlpha" stdDeviation="11"/>', '<feOffset dx="3" dy="7" result="ob"/>', '<feFlood flood-color="#123456" flood-opacity="0.4"/>']) {
+        for (let s of ['<feOffset in="SourceAlpha" dx="3" dy="7"/><feGaussianBlur stdDeviation="11" result="ob"/>', '<feFlood flood-color="#123456" flood-opacity="0.4"/>']) {
             assert.ok(svg.includes(s), `${s} ${svg.slice(0, 600)}`)
         }
     })

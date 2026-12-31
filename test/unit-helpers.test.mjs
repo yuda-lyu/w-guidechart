@@ -1,10 +1,14 @@
-//內部純函式之測試(不起瀏覽器): 讀 png 寬高(pngSize)、截圖指紋(shotHashOf)、字型字串(fontCss)、CSS 色名(isColorName)
+//內部函式之測試(不起瀏覽器): 讀 png 寬高(pngSize)、截圖指紋(shotHashOf)、字型字串(fontCss)、CSS 色名(isColorName)、錯誤物件(mkErr)、讀資料檔(readData; 只寫 test/_tmp/helpers/)
+import fs from 'fs'
+import path from 'path'
 import crypto from 'crypto'
 import assert from 'assert/strict'
 import pngSize from '../src/pngSize.mjs'
 import shotHashOf from '../src/shotHashOf.mjs'
 import fontCss from '../src/fontCss.mjs'
 import isColorName from '../src/isColorName.mjs'
+import mkErr from '../src/mkErr.mjs'
+import { readData } from '../src/render.mjs'
 
 
 //只有簽章與 IHDR 之 png 檔頭
@@ -99,6 +103,67 @@ describe('unit-helpers', function() {
         }
         for (let s of ['', 'notacolor', 'none', 'inherit', 'initial', 'unset', 'rgb', 'hsl', 'burntsienna', ' red', 'red ', 'red blue', 'constructor', '__proto__', '#fff']) {
             assert.equal(isColorName(s), false, s)
+        }
+    })
+
+    it('R-GC-ERR-01 mkErr: code 為自有可列舉屬性; 有 cause 者掛為不可列舉(同原生 Error), 未給者沒有該屬性', function() {
+        let a = mkErr('E_FS', 'msg')
+        assert.ok(a instanceof Error)
+        assert.deepEqual([a.code, a.message, Object.keys(a), Object.hasOwn(a, 'cause')], ['E_FS', 'msg', ['code'], false])
+        for (let c of [new Error('inner'), null, 0]) {
+            let b = mkErr('E_FS', 'msg', c)
+            assert.deepEqual([Object.keys(b), Object.hasOwn(b, 'cause')], [['code'], true])
+            assert.equal(c instanceof Error ? b.cause.message : b.cause, c instanceof Error ? 'inner' : c)
+        }
+    })
+
+    it('R-GC-DATA-01 readData: 資料檔或截圖不存在 → E_NOT_CAPTURED(先於內容之檢測); 存在而讀不到 → E_FS 並附 cause; 不是 JSON → E_DATA; 檔首之 BOM 不影響', function() {
+        let fd = path.resolve('./test/_tmp/helpers')
+        fs.rmSync(fd, { recursive: true, force: true })
+        try {
+            let run = (data, shot) => {
+                fs.rmSync(fd, { recursive: true, force: true })
+                fs.mkdirSync(fd, { recursive: true })
+                for (let [nm, v] of [['v.json', data], ['v.png', shot]]) {
+                    if (v === 'dir') {
+                        fs.mkdirSync(path.join(fd, nm))
+                    }
+                    else if (v !== null) {
+                        fs.writeFileSync(path.join(fd, nm), v)
+                    }
+                }
+                try {
+                    return readData({ dirs: { data: fd, shot: fd } }, { name: 'v', idx: 3, regions: [], crop: null })
+                }
+                catch (err) {
+                    return [err.code, err.message, err.cause ? err.cause.code : null]
+                }
+            }
+            let png = head(20, 10)
+            let good = JSON.stringify({ size: { width: 20, height: 10 }, regions: [] })
+            let none = ['E_NOT_CAPTURED', 'view not captured, run with opt.capture: conf.views[3]', null]
+            let unread = ['E_FS', 'reading captured files failed: conf.views[3]', 'EISDIR']
+            let notJson = ['E_DATA', 'invalid data file (not JSON): conf.views[3]', null]
+            for (let [data, shot, want] of [[null, png, none], [good, null, none], ['{', null, none], ['dir', null, none], ['dir', png, unread], [good, 'dir', unread], ['{', 'dir', unread], ['', png, notJson], ['{', png, notJson]]) {
+                assert.deepEqual(run(data, shot), want, `${data} ${shot === null ? null : String(shot).slice(0, 3)}`)
+            }
+            for (let data of [good, `\uFEFF${good}`]) {
+                let r = run(data, png)
+                assert.deepEqual([r.W, r.H, r.boxes], [20, 10, []])
+            }
+            //寬高為 1 至 100000 之整數; 截圖之尺寸與資料檔相符者亦受此限
+            let bad = ['E_DATA', 'invalid data file: conf.views[3]', null]
+            for (let [w, h, ok] of [[1, 1, true], [100000, 1, true], [1, 100000, true], [100001, 1, false], [1, 100001, false], [0, 1, false], [1, 0, false], [1.5, 1, false]]) {
+                let r = run(JSON.stringify({ size: { width: w, height: h }, regions: [] }), head(Math.floor(w), h))
+                assert.deepEqual(ok ? [r.W, r.H] : r, ok ? [w, h] : bad, `${w}x${h}`)
+            }
+        }
+        finally {
+            fs.rmSync(fd, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+            try {
+                fs.rmdirSync(path.resolve('./test/_tmp')) //尚有其他測試之暫存時非空, 略過
+            }
+            catch (err) {} // eslint-disable-line no-empty
         }
     })
 

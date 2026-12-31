@@ -13,6 +13,13 @@ import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 let tmpOf = (fp, ext) => genTmpFilePath(ext, { fd: path.dirname(fp), prefix: `.${path.basename(fp)}.` })
 
 
+//wsemi 檔案函數失敗時之錯誤物件: 有 cause(系統之原錯誤)者用之; 引數無效者之 error 為說明字串, 包為 Error
+function fsErrOf(r) {
+    let e = r.cause || r.error
+    return e instanceof Error ? e : new Error(e)
+}
+
+
 //刪除暫存檔(已就位或不存在者視為已刪)
 function dropFiles(items) {
     for (let it of items) {
@@ -21,14 +28,23 @@ function dropFiles(items) {
 }
 
 
-//files: [{ fp, data }]; 回 [{ fp, tmp }]; 任一檔寫入失敗即清除已寫之暫存檔並拋出原錯誤
+//files: [{ fp, data }]; 回 [{ fp, tmp }]; 任一檔寫入失敗即清除已寫之暫存檔(含寫到一半者)並拋出原錯誤
+//  暫存檔以排他方式建立: 該名稱已有檔者(EEXIST)為他人之檔, 不清除(placeFiles 之備份亦同)
 function stageFiles(files) {
     let items = []
     try {
         for (let f of files) {
             let it = { fp: f.fp, tmp: tmpOf(f.fp, 'tmp') }
             items.push(it)
-            fs.writeFileSync(it.tmp, f.data, { flag: 'wx' })
+            try {
+                fs.writeFileSync(it.tmp, f.data, { flag: 'wx' })
+            }
+            catch (err) {
+                if (err.code === 'EEXIST') {
+                    items.pop()
+                }
+                throw err
+            }
         }
     }
     catch (err) {
@@ -50,13 +66,21 @@ function placeFiles(items) {
             olds.push(old)
             if (fs.existsSync(it.fp)) {
                 old.tmp = tmpOf(it.fp, 'bak')
-                fs.copyFileSync(it.fp, old.tmp, fs.constants.COPYFILE_EXCL)
+                try {
+                    fs.copyFileSync(it.fp, old.tmp, fs.constants.COPYFILE_EXCL)
+                }
+                catch (err) {
+                    if (err.code === 'EEXIST') {
+                        old.tmp = null
+                    }
+                    throw err
+                }
             }
         }
         items.forEach((it, k) => {
             let r = fsRenameFileSafe(it.tmp, it.fp, { overwrite: true })
             if (r.error) {
-                throw r.error
+                throw fsErrOf(r)
             }
             done.push(olds[k])
         })
@@ -79,4 +103,4 @@ function placeFiles(items) {
 }
 
 
-export { stageFiles, placeFiles, dropFiles }
+export { stageFiles, placeFiles, dropFiles, fsErrOf }

@@ -13,10 +13,11 @@ function genSvg(inp) {
     let oy = L.oy
     let sh = st.shadow
     //截圖之陰影(以 feGaussianBlur＋feOffset＋feFlood 組成, 相容於 Inkscape)
-    //  濾鏡範圍為整張畫布: 陰影之邊界已由 layout 計入畫布尺寸(算式只在該處), 故陰影不會在畫布內被截斷
+    //  濾鏡範圍為整張畫布: 陰影之邊界已由 layout 計入畫布尺寸(算式只在該處)
+    //  先位移再模糊: 各步之結果皆被裁在濾鏡範圍內, 先模糊者其未位移時落在畫布外之部分先被裁去, 位移後即於畫布內現出硬邊
     let defs = ''
     if (sh) {
-        defs = `<defs><filter id="shot-shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="${L.w}" height="${L.h}" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="${sh.blur}"/><feOffset dx="${sh.dx}" dy="${sh.dy}" result="ob"/><feFlood flood-color="${ea(sh.color)}" flood-opacity="${sh.opacity}"/><feComposite in2="ob" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
+        defs = `<defs><filter id="shot-shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="${L.w}" height="${L.h}" color-interpolation-filters="sRGB"><feOffset in="SourceAlpha" dx="${sh.dx}" dy="${sh.dy}"/><feGaussianBlur stdDeviation="${sh.blur}" result="ob"/><feFlood flood-color="${ea(sh.color)}" flood-opacity="${sh.opacity}"/><feComposite in2="ob" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
     }
     let out = []
     for (let r of regions) {

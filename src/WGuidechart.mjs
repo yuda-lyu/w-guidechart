@@ -1,4 +1,4 @@
-import fs from 'fs'
+import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import fsIsPathOverlap from 'wsemi/src/fsIsPathOverlap.mjs'
 import isUsableFun from './isUsableFun.mjs'
@@ -6,7 +6,7 @@ import mkErr from './mkErr.mjs'
 import parseConf from './parseConf.mjs'
 import captureView from './capture.mjs'
 import { readData, renderViews } from './render.mjs'
-import { dropFiles } from './stageFiles.mjs'
+import { dropFiles, fsErrOf } from './stageFiles.mjs'
 import { defaultStyle, defaultLayout } from './defaults.mjs'
 
 
@@ -46,23 +46,23 @@ let chkDirs = (dirs) => {
  * 訊息為固定英文詞彙且只帶路徑索引(如 invalid conf.views[2].name: must be a safe file name …), 不回顯輸入值; 使用端回呼或瀏覽器之錯誤經 wsemi maskDiagErr 後掛為 cause。
  * 排版之「問題」不 reject: 圖照常輸出, 問題列於 issues(使用端自行決定離開碼)
  *
- * 輸入之種類(dspec〈輸入參數之檢測機制〉; 全表見 README 與 sgud/rule/rulebook.md 之 R-GC-ARG): conf 之必給鍵無效即 reject E_ARG; 選填鍵(含 style、layout、capture、功能區之覆寫、opt 各鍵除 names)無效時視為未給、改用預設, opt.debug 為 true 時經 opt.funLog('warn', { msg }) 或 console.warn 警告(不含值);
+ * 輸入之種類(dspec〈輸入參數之檢測機制〉; 全表見 README 與 sgud/rule/rulebook_arg_table.md 之 R-GC-ARG): conf 之必給鍵無效即 reject E_ARG; 選填鍵(含 style、layout、capture、功能區之覆寫、opt 各鍵除 names)無效時視為未給、改用預設, opt.debug 為 true 時經 opt.funLog('warn', { msg }) 或 console.warn 警告(不含值);
  * 陣列只認自有之元素: 空洞與只在原型上之索引為無效元素。
  * 例外(K3 之例外, 給了而無效即 reject E_ARG, 先於任何開頁與寫檔): 決定輸出寫入位置之 conf.dirPng、決定處理哪些圖(寫入與執行範圍)之 opt.names, 以及含該鍵之 opt 本身(給了而非一般物件即 invalid opt: must be a readable object; undefined、null 為未給)。
- * 路徑(conf.dirWork、conf.dirPng)之判定與訊息為 wsemi chkPath(非空字串、不含 NUL), 另限至多 4096 字元。conf 與 opt 內之物件一律經 wsemi getOptReader 只讀其自有屬性(不讀繼承之鍵), 每鍵只取一次
+ * 路徑(conf.dirWork、conf.dirPng)之判定與訊息為 wsemi chkPath(非空字串、不含 NUL 與孤立代理字元, 於 Windows 各段不得以點或空白結尾、不得為保留裝置名), 另限至多 4096 字元。conf 與 opt 內之物件一律經 wsemi getOptReader 只讀其自有屬性(不讀繼承之鍵), 每鍵只取一次
  * 函數類之輸入(必給 env.launchBrowser、views[].open、find.fn; 選填 env.openPage、env.afterCapture、opt.funLog、opt.onTrace)與注入之瀏覽器、頁面之方法(newPage、close、screenshot、evaluate、viewportSize):
  * generator 與 async generator 函數(呼叫只回傳產生器物件, 函式體不執行)與讀取即拋錯之函數(已撤銷之函數 Proxy 等)雖 typeof 為 'function', 皆不視為函數 —— 必給鍵 reject E_ARG, 選填鍵視為未給, 瀏覽器之方法 reject E_BROWSER, 頁面之方法 reject E_OPEN
  *
  * Unit Test: {@link https://github.com/yuda-lyu/w-guidechart/blob/master/test/api-WGuidechart.test.mjs Github}
  * @param {Object} conf 輸入設定物件(一般物件, 必給)
- * @param {String} conf.dirWork 輸入工作資料夾字串(路徑, 必給; 相對路徑以 cwd 解析), shots/、data/、svg/ 置於其下
- * @param {String} [conf.dirPng] 輸入 png 輸出資料夾字串(路徑), 未給(undefined、null)時預設 <dirWork>/png; 為寫入目標, 給了而無效(非字串、空字串、含 NUL、超過 4096 字元、讀取拋錯)即 reject E_ARG, 不改用預設; 與 <dirWork>/shots 為同一位置或互為上下層者亦 reject E_ARG
+ * @param {String} conf.dirWork 輸入工作資料夾字串(路徑, 必給; 相對路徑以 cwd 解析; 無效之情形見上列〈路徑〉), shots/、data/、svg/ 置於其下
+ * @param {String} [conf.dirPng] 輸入 png 輸出資料夾字串(路徑), 未給(undefined、null)時預設 <dirWork>/png; 為寫入目標, 給了而無效(判定同 conf.dirWork, 或讀取拋錯)即 reject E_ARG, 不改用預設; 與 <dirWork>/shots 為同一位置或互為上下層者亦 reject E_ARG
  * @param {Object} conf.env 輸入環境物件(必給)
  * @param {Function} conf.env.launchBrowser 輸入啟動瀏覽器函數(必給), 回傳 Playwright 相容之 Browser(須有 newPage、close); 取景與繪製共用, 套件用完即 close; 使用 Chromium 系瀏覽器者須經 w-playwright 啟動(如 () => wpw.launchChromium(), 其一律加入之守門參數見 README)
  * @param {Function} [conf.env.openPage] 輸入開頁函數(browser, view) => page(view 為使用端之原物件), 預設 browser.newPage({ viewport: 1600×900, deviceScaleFactor: 1 }); 頁面之 deviceScaleFactor 須為 1(截圖與視窗尺寸不同即 reject E_OPEN); 每圖取景後關閉該頁之 context
  * @param {*} [conf.env.helpers] 輸入任意值, 原樣交給 view.open 之第 2 參數
  * @param {Function} [conf.env.afterCapture] 輸入取景後之回呼(page) => {}, 預設不呼叫
- * @param {Object} [conf.style] 輸入全域樣式(鍵見 WGuidechart.defaultStyle), 各鍵無效改用預設; shadow 為 null 不加陰影, 為物件則逐鍵合併
+ * @param {Object} [conf.style] 輸入全域樣式(鍵見 WGuidechart.defaultStyle), 各鍵無效改用預設; font 為單一字型名稱, 至多 100 字元、頭尾不得為空白; shadow 為 null 不加陰影, 為物件則逐鍵合併
  * @param {Object} [conf.layout] 輸入全域排版設定(鍵見 WGuidechart.defaultLayout), 各鍵無效改用預設
  * @param {Object} [conf.capture] 輸入取景設定
  * @param {Array|null} [conf.capture.mousePark=[1000, 4]] 輸入取景前滑鼠停放之點 [x, y](非負數), null 為不停放; 超出視窗者該圖不停放
@@ -79,7 +79,7 @@ let chkDirs = (dirs) => {
  * @param {Boolean} [opt.debug=false] 輸入是否警告被改用預設之鍵
  * @param {Function} [opt.funLog] 輸入進度與警告之接收函數(label, info) => {}, label 為 'capture'、'render'、'warn', info 為複本; 預設不輸出
  * @param {Function} [opt.onTrace] 輸入觀察回調(e) => {}, e 為凍結之 { type, ... }; type 為 view-open、settle-fonts、settle-sample、settled、settle-timeout、shot、measured、captured、layout、rendered; 預設 null
- * @returns {Promise} 回傳 Promise, resolve 為各圖之結果陣列 [{ name, w, h, issues, notes, decisions, files: { shot, data, layout, svg, png } }], issues、notes 為 [{ code, msg, regions }]; reject 為帶 code 之 Error
+ * @returns {Promise} 回傳 Promise, resolve 為各圖之結果陣列 [{ name, w, h, issues, notes, decisions, files: { shot, data, layout, svg, png } }], issues、notes 為 [{ code, msg, regions }], decisions 為各標籤之排版結果(可照抄為功能區之覆寫值; 列 NO_PATH 者不含 anchor); reject 為帶 code 之 Error
  * @example
  *
  * import wpw from 'w-playwright' //使用端自備(npm i w-playwright); 啟動瀏覽器一律經 w-playwright, 不直接用 playwright／playwright-core
@@ -168,7 +168,12 @@ async function WGuidechart(conf, opt) {
     }
 
     try {
-        Object.values(cfg.dirs).forEach((d) => fs.mkdirSync(d, { recursive: true }))
+        Object.values(cfg.dirs).forEach((d) => {
+            let r = fsCreateFolder(d, { followLink: true }) //指向資料夾之連結視為已存在
+            if (r.error) {
+                throw fsErrOf(r)
+            }
+        })
     }
     catch (err) {
         throw mkErr('E_FS', 'creating output folders failed', err)

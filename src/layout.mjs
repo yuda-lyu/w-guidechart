@@ -14,7 +14,7 @@
 //  widths: 各標籤文字之寬(像素, 已取整), 為 Map 或以標籤為鍵之物件
 //  st、lay: 已檢測並合併預設之樣式與排版設定
 //灰線原則上不穿過他框; 無法自動排入者才允許穿過, 列於 notes
-//回傳 { w, h, ox, oy, issues, notes, decisions, placed }; decisions 為各標籤之排版結果(可照抄為覆寫值), placed 為各引線之幾何(供組 svg)
+//回傳 { w, h, ox, oy, issues, notes, decisions, placed }; decisions 為各標籤之排版結果(可照抄為覆寫值; 無路可走者不列 anchor), placed 為各引線之幾何(供組 svg)
 function layout(inp) {
     let { W0, H0, regions, widths, st, lay } = inp
     let wMap = widths instanceof Map ? widths : new Map(Object.keys(widths).map((k) => [k, widths[k]]))
@@ -623,13 +623,14 @@ function layout(inp) {
     else if (w > XR - XL) {
         issues.push(item('CANVAS_TOO_WIDE', `畫布寬 ${w} 超過層總寬 ${XR - XL}(報告內之字級將小於他圖)`, []))
     }
-    //排版結果(依功能區之順序; 可照抄為設定檔之覆寫值)
+    //排版結果(依功能區之順序; 可照抄為設定檔之覆寫值); 無路可走者(NO_PATH)沒有選定之起點, 不列 anchor
     let decisions = regions.map((r, i) => {
         let p = placed.find((q) => q.i === i)
         if (!p) {
             return { label: r.label }
         }
-        return { label: r.label, side: p.side, tier: p.tier || 0, anchor: { edge: p.edge, at: p.at === null || p.at === undefined ? null : Math.round(p.at * 100) / 100 }, x: Math.round(Math.min(p.J.x, p.E.x)), len: Math.round(Math.abs(p.E.x - p.J.x)), join: p.end }
+        let anchor = p.at === null ? {} : { anchor: { edge: p.edge, at: Math.round(p.at * 100) / 100 } }
+        return { label: r.label, side: p.side, tier: p.tier || 0, ...anchor, x: Math.round(Math.min(p.J.x, p.E.x)), len: Math.round(Math.abs(p.E.x - p.J.x)), join: p.end }
     })
     let geo = placed.map((p) => ({ i: p.i, A: { x: p.A.x, y: p.A.y }, J: { x: p.J.x, y: p.J.y }, E: { x: p.E.x, y: p.E.y }, tx: p.tx, ty: p.ty }))
     return { w, h, ox, oy, issues, notes, decisions, placed: geo }

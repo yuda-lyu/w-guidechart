@@ -151,9 +151,38 @@ describe('unit-measureInPage', function() {
             assert.ok(near(s, { x1: 20, y1: 20, x2: 220, y2: 100 }), JSON.stringify(s))
         })
 
-        it('裁切容器之外框只有 1 像素高而經放大者, 仍依比例', async function() {
+        it('裁切容器之外框只有 1 像素高或寬而經放大者, 仍依比例', async function() {
             let b = await fit('<div style="transform:scale(20);transform-origin:0 0;width:10px;height:1px;overflow:hidden"><div class="b" style="width:20px;height:5px"></div></div>')
             assert.ok(near(b, { x1: 20, y1: 20, x2: 220, y2: 40 }), JSON.stringify(b))
+            b = await fit('<div style="transform:scale(20);transform-origin:0 0;width:1px;height:5px;overflow:hidden"><div class="b" style="width:5px;height:10px"></div></div>')
+            assert.ok(near(b, { x1: 20, y1: 20, x2: 40, y2: 120 }), JSON.stringify(b))
+        })
+
+        it('裁切容器為沒有 offsetWidth 之元素(math)而未縮放者, 以其內距框裁切', async function() {
+            let b = await fit('<math style="display:block;width:100px;height:60px;overflow:hidden"><mtext><div class="b" style="width:300px;height:150px"></div></mtext></math>')
+            assert.ok(near(b, { x1: 20, y1: 20, x2: 120, y2: 80 }), JSON.stringify(b))
+        })
+
+        it('外層 svg 經縮小者, 其裁切範圍依比例(版面寬高含邊框、內距, 依 box-sizing; 單軸 overflow 者只裁該軸): 被遮去之內容不計入', async function() {
+            //svg 內之色塊 400×300 起於 (-10, -10), 超出 svg; svg 200×100 縮為一半
+            let svg = (css, more = '') => fit(`<svg style="display:block;width:200px;height:100px;transform:scale(.5);transform-origin:0 0;${css}"><foreignObject x="-10" y="-10" width="400" height="300"><div class="b" style="width:400px;height:300px;${more}"></div></foreignObject></svg>`)
+            for (let [css, want] of [
+                ['', { x1: 20, y1: 20, x2: 120, y2: 70 }],
+                ['transform:scale(.5,1)', { x1: 20, y1: 20, x2: 120, y2: 120 }],
+                ['border:6px solid #fff;padding:10px', { x1: 20, y1: 20, x2: 136, y2: 86 }],
+                ['border:solid #fff;border-width:2px 4px 6px 8px;padding:10px 12px 14px 16px', { x1: 20, y1: 20, x2: 140, y2: 86 }],
+                ['border:6px solid #fff;padding:10px;box-sizing:border-box', { x1: 20, y1: 20, x2: 120, y2: 70 }],
+                ['overflow-x:clip;overflow-y:visible', { x1: 20, y1: 20, x2: 120, y2: 165 }],
+                ['overflow-x:visible;overflow-y:clip', { x1: 20, y1: 20, x2: 215, y2: 70 }],
+            ]) {
+                let b = await svg(css)
+                assert.ok(near(b, want), `${css} ${JSON.stringify(b)}`)
+            }
+            //svg 本身不可見而其內容可見: 只剩內容之可見部分(邊框以內)
+            for (let [css, want] of [['border:10px solid #fff', { x1: 25, y1: 25, x2: 125, y2: 75 }], ['border:10px solid #fff;box-sizing:border-box', { x1: 25, y1: 25, x2: 115, y2: 65 }]]) {
+                let b = await svg(`visibility:hidden;${css}`, 'visibility:visible')
+                assert.ok(near(b, want), `${css} ${JSON.stringify(b)}`)
+            }
         })
 
         it('各元素之裁切資訊只算一次: 60 層巢狀時, 讀取樣式之次數與元素數成正比', async function() {

@@ -1,4 +1,5 @@
 //輸出檔之暫存與就位(src/stageFiles.mjs; 帳本 R-GC-OUT-01): 真檔案系統, 只寫 test/_tmp/stage/
+//  以替身改寫 fs 之方法者, 於該案內還原
 //  各案皆斷言資料夾內之檔案全集(檔名與內容), 故多留或少留任一檔(含暫存檔、備份)皆會紅
 import fs from 'fs'
 import path from 'path'
@@ -28,6 +29,18 @@ let throwOf = (fn) => {
     }
     return null
 }
+//以替身執行 fn, 結束即還原; mk(原方法) 回替身
+let withFs = (key, mk, fn) => {
+    let real = fs[key]
+    fs[key] = mk(real)
+    try {
+        return fn()
+    }
+    finally {
+        fs[key] = real
+    }
+}
+let full = () => Object.assign(new Error('no space'), { code: 'ENOSPC' })
 
 
 describe('unit-stageFiles', function() {
@@ -67,22 +80,60 @@ describe('unit-stageFiles', function() {
         assert.deepEqual(snap(fd), { 'a.txt': 'old-a' })
     })
 
-    it('R-GC-OUT-01 stageFiles: 暫存檔名已有同名之檔時拋 EEXIST 而不覆寫後照用, 目標不變', function() {
+    it('R-GC-OUT-01 stageFiles: 第 2 檔之暫存檔名已有他人之檔時拋 EEXIST, 該檔留存且內容不變, 第 1 檔之暫存檔清除, 目標不變', function() {
         let fd = mkDir('stage-exist', { 'a.txt': 'old-a' })
-        let real = fs.writeFileSync
-        fs.writeFileSync = (fp, ...rest) => {
-            real(fp, 'taken')
+        let taken = null
+        let err = withFs('writeFileSync', (real) => (fp, ...rest) => {
+            if (path.basename(fp).startsWith('.b.txt.')) {
+                taken = path.basename(fp)
+                real(fp, 'taken')
+            }
             return real(fp, ...rest)
-        }
-        let err = null
-        try {
-            err = throwOf(() => stageFiles([{ fp: path.join(fd, 'a.txt'), data: 'new-a' }]))
-        }
-        finally {
-            fs.writeFileSync = real
-        }
+        }, () => throwOf(() => stageFiles([{ fp: path.join(fd, 'a.txt'), data: 'new-a' }, { fp: path.join(fd, 'b.txt'), data: 'new-b' }])))
         assert.equal(err && err.code, 'EEXIST')
-        assert.equal(snap(fd)['a.txt'], 'old-a')
+        assert.deepEqual(snap(fd), { [taken]: 'taken', 'a.txt': 'old-a' })
+    })
+
+    it('R-GC-OUT-01 stageFiles: 寫到一半而失敗者之暫存檔照樣清除', function() {
+        let fd = mkDir('stage-half', { 'a.txt': 'old-a' })
+        let err = withFs('writeFileSync', (real) => (fp, data, opt) => {
+            real(fp, String(data).slice(0, 2), opt)
+            throw full()
+        }, () => throwOf(() => stageFiles([{ fp: path.join(fd, 'a.txt'), data: 'new-a' }])))
+        assert.equal(err && err.code, 'ENOSPC')
+        assert.deepEqual(snap(fd), { 'a.txt': 'old-a' })
+    })
+
+    it('R-GC-OUT-01 placeFiles: 備份檔名已有他人之檔時拋 EEXIST, 該檔留存且內容不變, 目標不變, 暫存檔與先前之備份皆清除; 複製到一半而失敗者之備份照樣清除', function() {
+        for (let [tag, code] of [['taken', 'EEXIST'], ['half', 'ENOSPC']]) {
+            let fd = mkDir(`bak-${tag}`, { 'a.txt': 'old-a', 'b.txt': 'old-b' })
+            let items = stageFiles([{ fp: path.join(fd, 'a.txt'), data: 'new-a' }, { fp: path.join(fd, 'b.txt'), data: 'new-b' }])
+            let other = {}
+            let err = withFs('copyFileSync', (real) => (src, dest, mode) => {
+                if (path.basename(src) !== 'b.txt') {
+                    return real(src, dest, mode)
+                }
+                fs.writeFileSync(dest, tag)
+                if (tag === 'half') {
+                    throw full()
+                }
+                other[path.basename(dest)] = tag
+                return real(src, dest, mode)
+            }, () => throwOf(() => placeFiles(items)))
+            assert.equal(err && err.code, code)
+            assert.deepEqual(snap(fd), { ...other, 'a.txt': 'old-a', 'b.txt': 'old-b' })
+            assert.equal(Object.keys(other).length, tag === 'taken' ? 1 : 0)
+        }
+    })
+
+    it('R-GC-OUT-01 placeFiles: 路徑為 wsemi 所拒(其 error 為說明字串)時拋出者仍為 Error, 訊息即該說明; 目標與暫存檔之處置同其他失敗', function() {
+        let fd = mkDir('place-invalid', { 'a.txt': 'old-a' })
+        let items = stageFiles([{ fp: path.join(fd, 'a.txt'), data: 'new-a' }, { fp: path.join(fd, 'b.txt'), data: 'new-b' }])
+        items.push({ fp: path.join(fd, 'c.txt'), tmp: path.join(fd, 'x\0y') })
+        let err = throwOf(() => placeFiles(items))
+        assert.ok(err instanceof Error, String(err))
+        assert.match(err.message, /^invalid \w+: must not contain a NUL character$/)
+        assert.deepEqual(snap(fd), { 'a.txt': 'old-a' })
     })
 
     it('R-GC-OUT-01 placeFiles: 全部就位(取代既有者、新建原無者), 不留暫存檔與備份', function() {

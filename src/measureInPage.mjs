@@ -31,6 +31,19 @@ function measureInPage(find) {
     let clipV = function(r) {
         return r ? { x1: Math.max(0, r.x1), y1: Math.max(0, r.y1), x2: Math.min(VW, r.x2), y2: Math.min(VH, r.y2) } : null
     }
+    //外層 svg 之版面寬高(未縮放, 含內距與邊框): 沒有 offsetWidth、offsetHeight, 由計算樣式得出(content-box 者之 width、height 不含內距與邊框)
+    let sizeOfSvg = function(cs) {
+        let sum = function(ks) {
+            return ks.reduce(function(s, k) {
+                return s + (parseFloat(cs[k]) || 0)
+            }, 0)
+        }
+        let inner = cs.boxSizing === 'border-box'
+        return {
+            w: sum(inner ? ['width'] : ['width', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']),
+            h: sum(inner ? ['height'] : ['height', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']),
+        }
+    }
     //元素之裁切資訊(每元素只算一次): box 為其 overflow 或 contain 之 paint 裁切之範圍(內距框, 不含捲軸; 逐軸, 不裁切之軸為無限)或 null;
     //  pos 為其定位方式('absolute'、'fixed' 或 ''); abs、fix 為其是否為絕對定位、固定定位之後代之包含塊
     let infos = new Map()
@@ -52,8 +65,9 @@ function measureInPage(find) {
         if (cx || cy) {
             let r = e.getBoundingClientRect()
             //clientLeft、clientWidth 等為未縮放之值, 依外框之比例換算
-            let kx = e.offsetWidth > 0 ? r.width / e.offsetWidth : 1
-            let ky = e.offsetHeight > 0 ? r.height / e.offsetHeight : 1
+            let sz = isSvg ? sizeOfSvg(cs) : { w: e.offsetWidth, h: e.offsetHeight }
+            let kx = sz.w > 0 ? r.width / sz.w : 1
+            let ky = sz.h > 0 ? r.height / sz.h : 1
             let x1 = r.left + e.clientLeft * kx
             let y1 = r.top + e.clientTop * ky
             box = { x1: cx ? x1 : -Infinity, y1: cy ? y1 : -Infinity, x2: cx ? x1 + e.clientWidth * kx : Infinity, y2: cy ? y1 + e.clientHeight * ky : Infinity }

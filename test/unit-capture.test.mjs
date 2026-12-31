@@ -121,6 +121,17 @@ describe('unit-capture', function() {
         }
     })
 
+    it('find.fn 之回傳之四值須為有限之原始 number(N3): 任一值為數字字串、NaN、Infinity、Number 物件、BigInt 或未給 → reject E_BOX_NOT_FOUND, 不量框', async function() {
+        let good = { x1: 10, y1: 10, x2: 200, y2: 100 }
+        let k = 0
+        for (let key of Object.keys(good)) {
+            for (let v of [String(good[key]), NaN, Infinity, Object(good[key]), BigInt(good[key]), undefined]) {
+                let r = await run(`n3-${k++}`, { ...good, [key]: v })
+                assert.deepStrictEqual([r.err && r.err.code, r.err && r.err.message, r.st.measured, r.st.closed], ['E_BOX_NOT_FOUND', BAD, 0, 1], `${key} ${typeof v} ${String(v)}`)
+            }
+        }
+    })
+
     //R-GC-ARG-07: 瀏覽器(newPage、close)與頁面(screenshot、evaluate、viewportSize)之方法亦以 isUsableFun 判定
     //  不屬之者: async generator 函數(close 之函式體不執行即不關閉瀏覽器)、已撤銷之函數 Proxy(呼叫即拋 TypeError)、讀取標籤即拋錯之函數
     let revoked = (f) => {

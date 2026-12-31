@@ -2,6 +2,7 @@
 //  ①頁面操作卡住(永不完成)時, 於上限 reject E_SETTLE 且不等該操作; 其後該操作 reject 不成為未處理之 rejection
 //  ②頁面操作皆立即完成而不讓出給計時器時, 仍於上限停止
 //  同步點為被測函數之完成與觀察回調之事件, 不以延時; 上限之值即規格(逾時), 測試只斷言結果與事件, 不斷言耗時
+import vm from 'vm'
 import assert from 'assert'
 import waitSettle from '../src/waitSettle.mjs'
 
@@ -47,6 +48,17 @@ describe('unit-waitSettle', function() {
         let r = await waitSettle(page, { settle: 'fonts', settleMs: 120000, trace: t.trace, view: 'v', idx: 0 })
         assert.ok(Buffer.compare(r, buf(7)) === 0)
         assert.deepStrictEqual(t.evs.map((e) => e.type), ['settle-fonts', 'settled'])
+    })
+
+    it('截圖之回傳以內部槽判定為 Uint8Array(另一執行環境者亦是): 只有其原型之空物件、其他型別 → reject E_BROWSER', async function() {
+        let run = (v) => waitSettle({ evaluate: async () => true, screenshot: async () => v }, { settle: 'fonts', settleMs: 120000, view: 'v', idx: 0 })
+        for (let v of [new Uint8Array([1]), buf(1), vm.runInNewContext('new Uint8Array([1])')]) {
+            assert.ok(await run(v) === v)
+        }
+        for (let v of [Object.create(Uint8Array.prototype), new Uint16Array(1), new ArrayBuffer(1), [1], 'x', null, undefined]) {
+            let e = await rejectOf(run(v))
+            assert.deepStrictEqual([e.code, e.message], ['E_BROWSER', 'page.screenshot must resolve to a Buffer: conf.views[0]'])
+        }
     })
 
     it('防線①: 頁面操作永不完成時, 於上限 reject E_SETTLE 並有 settle-timeout 事件; 其後該操作 reject 不成為未處理之 rejection', async function() {

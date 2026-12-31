@@ -1,13 +1,14 @@
 import fs from 'fs'
 import path from 'path'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
-import iseint from 'wsemi/src/iseint.mjs'
+import isu8arr from 'wsemi/src/isu8arr.mjs'
+import chkValue from 'wsemi/src/chkValue.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import mkErr from './mkErr.mjs'
 import pngSize from './pngSize.mjs'
 import shotHashOf from './shotHashOf.mjs'
 import fontCss from './fontCss.mjs'
-import { stageFiles, placeFiles } from './stageFiles.mjs'
+import { stageFiles, placeFiles, fsErrOf } from './stageFiles.mjs'
 import layout from './layout.mjs'
 import genSvg from './genSvg.mjs'
 import cropInPage from './cropInPage.mjs'
@@ -23,43 +24,47 @@ function readData(cfg, v, staged) {
     let pv = `conf.views[${v.idx}]`
     let fpData = staged ? staged[0].tmp : path.join(cfg.dirs.data, `${v.name}.json`)
     let fpShot = staged ? staged[1].tmp : path.join(cfg.dirs.shot, `${v.name}.png`)
-    if (!fs.existsSync(fpData) || !fs.existsSync(fpShot)) {
+    let rj = fsReadJson(fpData)
+    if (rj.state === 'missing' || !fs.existsSync(fpShot)) {
         throw mkErr('E_NOT_CAPTURED', `view not captured, run with opt.capture: ${pv}`)
     }
-    let d = null
     let shot = null
     try {
-        d = fs.readFileSync(fpData, 'utf8')
+        if (rj.state === 'unreadable') {
+            throw fsErrOf(rj)
+        }
         shot = fs.readFileSync(fpShot)
     }
     catch (err) {
         throw mkErr('E_FS', `reading captured files failed: ${pv}`, err)
     }
-    try {
-        d = JSON.parse(d)
-    }
-    catch (err) {
+    if (rj.error) {
         throw mkErr('E_DATA', `invalid data file (not JSON): ${pv}`)
     }
+    let d = rj.success
     //schema(R-GC-DATA-01): size 之寬高為正整數, regions[k].findKey 為字串, box 之四值為 N2(數字字串轉為數值後使用, K4); JSON.parse 之結果無存取器
     let bad = () => mkErr('E_DATA', `invalid data file: ${pv}`)
-    let num = (v) => (typeof v === 'number' ? v : Number(String(v).trim()))
-    let isN = (v) => (typeof v === 'number' || typeof v === 'string') && isenum(v)
-    let isI = (v) => (typeof v === 'number' || typeof v === 'string') && iseint(v, { min: 1, max: 100000 })
+    let num = (v, o) => {
+        let r = chkValue(v, 'N2', 'value', o)
+        if (!r.ok) {
+            throw bad()
+        }
+        return r.v
+    }
     //物件之判定為 O1(wsemi isPlainObj; JSON.parse 之物件皆為一般物件, 與舊判定〔以 Object.prototype.toString 判種類〕之結果相同)
     //shotHash(截圖內容之指紋)為後加之欄: 沒有此欄之舊資料檔只比尺寸
-    if (!isPlainObj(d) || (d.shotHash !== undefined && typeof d.shotHash !== 'string') || !isPlainObj(d.size) || !isI(d.size.width) || !isI(d.size.height) || !Array.isArray(d.regions)) {
+    if (!isPlainObj(d) || (d.shotHash !== undefined && typeof d.shotHash !== 'string') || !isPlainObj(d.size) || !Array.isArray(d.regions)) {
         throw bad()
     }
-    let ks = ['x1', 'y1', 'x2', 'y2']
     let rds = d.regions.map((r) => {
-        if (!isPlainObj(r) || typeof r.findKey !== 'string' || !isPlainObj(r.box) || ks.some((k) => !isN(r.box[k]))) {
+        if (!isPlainObj(r) || typeof r.findKey !== 'string' || !isPlainObj(r.box)) {
             throw bad()
         }
         return { findKey: r.findKey, box: { x1: num(r.box.x1), y1: num(r.box.y1), x2: num(r.box.x2), y2: num(r.box.y2) } }
     })
-    let W = num(d.size.width)
-    let H = num(d.size.height)
+    let pix = { int: true, min: 1, max: 100000 }
+    let W = num(d.size.width, pix)
+    let H = num(d.size.height, pix)
     let sz = pngSize(shot)
     if (!sz || sz.width !== W || sz.height !== H) {
         throw mkErr('E_DATA', `screenshot does not match the data file: ${pv}`)
@@ -145,7 +150,7 @@ async function renderViews({ browser, cfg, views, pre, staged, trace, log }) {
             await bw(pv, () => page.setContent(`<html><body style="margin:0">${svg}</body></html>`))
             await bw(pv, () => page.evaluate(waitFontsInPage))
             let png = await bw(pv, () => page.screenshot({ clip: { x: 0, y: 0, width: L.w, height: L.h } }))
-            if (!(png instanceof Uint8Array)) {
+            if (!isu8arr(png)) {
                 throw mkErr('E_BROWSER', `page.screenshot must resolve to a Buffer: ${pv}`)
             }
             let out = { name: v.name, w: L.w, h: L.h, issues: L.issues, notes: L.notes, decisions: L.decisions }

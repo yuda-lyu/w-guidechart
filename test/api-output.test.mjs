@@ -266,6 +266,26 @@ describe('api-output', function() {
         assert.ok(fs.existsSync(path.join(fdTmp, 'dirs-real/shots')))
     })
 
+    it('R-GC-OUT-02 輸出夾為指向資料夾之連結者可用; 輸出夾之位置已有檔案者 reject E_FS(固定訊息, cause 為 Error), 不啟動瀏覽器', async function() {
+        let c = mk('mkdir', [view('v', 300)])
+        let fdReal = path.join(fdTmp, 'mkdir-real')
+        fs.mkdirSync(fdReal)
+        fs.mkdirSync(c.dirWork)
+        fs.symlinkSync(fdReal, path.join(c.dirWork, 'svg'), 'junction')
+        assert.equal((await WGuidechart(c, { capture: true })).length, 1)
+        assert.deepEqual(Object.keys(tree(fdReal)), ['v.svg'])
+        fs.rmdirSync(path.join(c.dirWork, 'svg')) //只移除連結本身
+        fs.writeFileSync(path.join(c.dirWork, 'svg'), 'file')
+        let n0 = st.launched
+        let t0 = tree(c.dirWork)
+        for (let opt of [{ capture: true }, {}]) {
+            let e = await rejectOf(WGuidechart(c, opt))
+            assert.deepEqual([e.code, e.message, e.cause instanceof Error, e.cause.code], ['E_FS', 'creating output folders failed', true, 'ENOTDIR'])
+        }
+        assert.equal(st.launched, n0)
+        assert.deepEqual(tree(c.dirWork), t0)
+    })
+
     it('R-GC-OUT-02 輸出位置無法判定(經指向不存在位置之目錄連結)→ reject E_FS(固定訊息, 原錯誤為 cause), 先於任何寫檔與啟動', async function() {
         let fdLink = path.join(fdTmp, 'dangling')
         fs.symlinkSync(path.join(fdTmp, 'no-such'), fdLink, 'junction')
@@ -375,6 +395,47 @@ describe('api-output', function() {
                 assert.equal(r[0].notes.some((n) => n.code === 'FONT_FALLBACK'), note, font)
             }
         }
+    })
+
+    it('R-GC-SVG-01 陰影之位移大於畫布留白時亦連續而無硬邊: 上下(低矮之圖)、左右(狹窄之圖)各兩向', async function() {
+        let blur = 30
+        let p = await real.newPage()
+        for (let [tag, dx, dy, crop] of [['down', 0, 100, [0, 0, 1600, 60]], ['up', 0, -100, [0, 0, 1600, 60]], ['right', 100, 0, [0, 0, 60, 900]], ['left', -100, 0, [0, 0, 60, 900]]]) {
+            let c = mk(`shadow-${tag}`, [view('v', 300, { regions: [], crop })], { style: { shadow: { dx, dy, blur, color: '#000000', opacity: 1 } }, layout: { ext: 0 } })
+            let r = await WGuidechart(c, { capture: true })
+            let m = fs.readFileSync(r[0].files.svg, 'utf8').match(/<image x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/).slice(1).map(Number)
+            //自截圖之邊緣朝位移方向往外至畫布邊緣, 各像素之暗度(255 減亮度)
+            let a = await p.evaluate(async ({ b64, m, dx, dy }) => {
+                let img = new Image()
+                img.src = `data:image/png;base64,${b64}`
+                await img.decode()
+                let cv = document.createElement('canvas')
+                cv.width = img.width
+                cv.height = img.height
+                let g = cv.getContext('2d')
+                g.drawImage(img, 0, 0)
+                let px = g.getImageData(0, 0, img.width, img.height).data
+                let [x, y, w, h] = m
+                let sx = Math.sign(dx)
+                let sy = Math.sign(dy)
+                let cx = sx === 0 ? Math.round(x + w / 2) : (sx > 0 ? Math.ceil(x + w) : Math.floor(x) - 1)
+                let cy = sy === 0 ? Math.round(y + h / 2) : (sy > 0 ? Math.ceil(y + h) : Math.floor(y) - 1)
+                let out = []
+                while (cx >= 0 && cy >= 0 && cx < img.width && cy < img.height) {
+                    out.push(255 - px[(cy * img.width + cx) * 4])
+                    cx += sx
+                    cy += sy
+                }
+                return out
+            }, { b64: fs.readFileSync(r[0].files.png).toString('base64'), m, dx, dy })
+            assert.ok(a.length >= 100 + blur * 2.5, `${tag}: ${a.length}`)
+            assert.ok(Math.max(...a) > 120, `${tag}: ${Math.max(...a)}`) //陰影在截圖之外
+            assert.ok(a[a.length - 1] <= 3, `${tag}: ${a.slice(-5)}`)
+            //相鄰像素之差不超過高斯模糊之最大斜率(1／(blur×√(2π)))之 2 倍
+            let lim = Math.ceil(255 / (blur * Math.sqrt(2 * Math.PI)) * 2)
+            a.slice(1).forEach((v, k) => assert.ok(Math.abs(a[k] - v) <= lim, `${tag} ${k}: ${a[k]} -> ${v}`))
+        }
+        await p.close()
     })
 
     it('R-GC-SVG-01 陰影於畫布內不被截斷: 低矮之圖、大 blur 之圖, 陰影之各邊逐列遞減至 0 而無斷階', async function() {

@@ -43,6 +43,9 @@ class Klass {}
 let STR = (p) => `invalid ${p}: must be a non-empty string`
 let NUL = (p) => `invalid ${p}: must not contain a NUL character`
 let LONG = (p) => `invalid ${p}: must be at most 4096 characters`
+let WIN = (p) => `invalid ${p}: must not contain a name that is reserved on Windows or ends with a dot or space`
+//Windows 上其他程式無法開啟或刪除之資料夾名(任一段); 只於 Windows 拒收
+let WIN_BADS = ['./png.', './png ', 'wk./png', './nul/x', 'CON', 'a/com1']
 let bads = [
     ['conf 為 null', (c) => null, 'invalid conf: must be a plain object'],
     ['conf 為陣列', (c) => [], 'invalid conf: must be a plain object'],
@@ -977,6 +980,76 @@ describe('unit-conf', function() {
             assert.ok(Object.is(r0(P).find.arg.neg, -0))
         })
 
+        it('find.arg 之 Date 以內部槽判定: 另一執行環境之 Date(含無效日期)、子類別之實例皆收, 快照與核對鍵同本環境者; 只有其原型之物件、Date 之 Proxy 不收', function() {
+            let run = (d) => {
+                let P = pc((c) => {
+                    c.views[0].regions[0].find = { fn: () => null, arg: { ok: 1, list: [d] } }
+                }, { debug: true })
+                return { arg: r0(P).find.arg, key: r0(P).findKey, warns: P.warns }
+            }
+            class Day extends Date {}
+            for (let ms of [5, NaN]) {
+                let want = run(new Date(ms))
+                assert.deepStrictEqual([want.arg, want.warns], [{ ok: 1, list: [new Date(ms)] }, []])
+                for (let d of [vm.runInNewContext(`new Date(${ms})`), new Day(ms)]) {
+                    let r = run(d)
+                    assert.deepStrictEqual(r, want)
+                    assert.strictEqual(Object.getPrototypeOf(r.arg.list[0]), Date.prototype)
+                }
+            }
+            //另一執行環境之物件、陣列亦收(各層)
+            assert.deepStrictEqual(run(vm.runInNewContext('({ a: [new Date(5)] })')).arg, { ok: 1, list: [{ a: [new Date(5)] }] })
+            for (let d of [Object.create(Date.prototype), new Proxy(new Date(5), {})]) {
+                let r = run(d)
+                assert.deepStrictEqual([r.arg, r.warns.length], [undefined, 1])
+            }
+        })
+
+        it('style.font 至多 100 字元、頭尾不得為空白: 不合者改用預設, 警告指出該二限制', function() {
+            let run = (font) => {
+                let P = pc((c) => {
+                    c.style = { font }
+                }, { debug: true })
+                return [v0(P).st.font, P.warns]
+            }
+            let long = 'A'.repeat(100)
+            assert.deepStrictEqual(run(long), [long, []])
+            let msg = '[w-guidechart] invalid conf.style.font: must be a font family name of at most 100 characters without quotes, markup characters or leading or trailing spaces, using the default'
+            for (let font of [`${long}A`, ' Arial', 'Arial ', '\u3000Arial']) {
+                assert.deepStrictEqual(run(font), [defaultStyle.font, [msg]], font)
+            }
+        })
+
+        it('整數之鍵: 小數與超出範圍者改用預設, 警告指出該鍵之範圍; 數字字串轉為數值', function() {
+            let run = (v) => {
+                let P = pc((c) => {
+                    c.layout = { canvasW: v }
+                }, { debug: true })
+                return [v0(P).lay.canvasW, P.warns]
+            }
+            let msg = '[w-guidechart] invalid conf.layout.canvasW: must be a non-negative integer up to 16384 (0 for auto), using the default'
+            for (let v of [1.5, -1, 16385, 'x']) {
+                assert.deepStrictEqual(run(v), [defaultLayout.canvasW, [msg]], String(v))
+            }
+            assert.deepStrictEqual([run('900'), run(16384)], [[900, []], [16384, []]])
+        })
+
+        it('圖名之檢測不隨執行之作業系統而異: 於其他作業系統亦拒 Windows 保留名與結尾之點', function() {
+            let own = Object.getOwnPropertyDescriptor(process, 'platform')
+            try {
+                Object.defineProperty(process, 'platform', { ...own, value: 'linux' })
+                for (let name of ['con', 'nul.txt', 'com1', 'a.']) {
+                    let P = pc((c) => {
+                        c.views[0].name = name
+                    })
+                    assert.strictEqual(P.err && P.err.message, NAME, name)
+                }
+            }
+            finally {
+                Object.defineProperty(process, 'platform', own)
+            }
+        })
+
         it('find.fn 之自訂 toString 拋錯不逸出(核對鍵以 Function.prototype.toString 取原始碼)', function() {
             let fn = () => null
             fn.toString = () => {
@@ -1479,6 +1552,30 @@ describe('unit-conf', function() {
             let own = ['a']
             Object.defineProperty(own, 0, { get: () => 'b', enumerable: true })
             assert.deepStrictEqual(pc(null, { names: own }).o.names, ['b'])
+        })
+
+        it('dirWork、dirPng 之任一段以點或空白結尾、為 Windows 保留名者(Windows)與含孤立代理字元者 → 經公開入口 reject E_ARG, 不起瀏覽器、不建任何資料夾; 相近而可用之名稱照收', async function() {
+            let fd = path.join(fdTmp, 'win')
+            let list = [...(process.platform === 'win32' ? WIN_BADS.map((v) => [v, WIN]) : []), ['a\uD83D', (p) => `invalid ${p}: must not contain a lone surrogate`]]
+            for (let [v, msg] of list) {
+                for (let key of ['dirWork', 'dirPng']) {
+                    for (let opt of [{ capture: true }, {}]) {
+                        let s = spy()
+                        let c = { ...base(path.join(fd, 'wk'), s.launchBrowser), [key]: `${fd}/${v}` }
+                        let e = await WGuidechart(c, opt).then(() => null, (err) => err)
+                        assert.deepStrictEqual([e && e.code, e && e.message, s.st.n], ['E_ARG', msg(`conf.${key}`), 0], `${key} ${v}`)
+                    }
+                }
+            }
+            assert.strictEqual(fs.existsSync(fd), false)
+            for (let v of ['.', '..', '../x', './a.b/c', 'nul.txt', 'console', ' a', 'a b', 'com10', '\uD83D\uDE00']) {
+                let P = pc((c) => {
+                    c.dirWork = v
+                    c.dirPng = v
+                })
+                assert.strictEqual(P.err, null, v)
+                assert.deepStrictEqual([P.cfg.dirWork, P.cfg.dirs.png], [path.resolve(v), path.resolve(v)])
+            }
         })
 
         it('路徑(dirWork、dirPng)之判定與訊息為 wsemi chkPath 之單一實作: 與 chkPath 同一訊息; 4096 字元為上限(恰 4096 有效)', function() {

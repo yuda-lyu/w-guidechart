@@ -1,6 +1,6 @@
 import path from 'path'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import chkValue from 'wsemi/src/chkValue.mjs'
 import isUsableFun from './isUsableFun.mjs'
 import mkErr from './mkErr.mjs'
 import waitSettle from './waitSettle.mjs'
@@ -38,7 +38,7 @@ async function resolveFind(page, f, p) {
             bad = !isPlainObj(r)
             for (let k of ['x1', 'y1', 'x2', 'y2']) {
                 s[k] = bad ? undefined : r[k]
-                bad = bad || typeof s[k] !== 'number' || !isenum(s[k])
+                bad = bad || !chkValue(s[k], 'N3', k).ok
             }
         }
         catch (err) {

@@ -5,8 +5,9 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
-import iseint from 'wsemi/src/iseint.mjs'
+import isDate from 'wsemi/src/isDate.mjs'
+import isFileName from 'wsemi/src/isFileName.mjs'
+import chkValue from 'wsemi/src/chkValue.mjs'
 import isUsableFun from './isUsableFun.mjs'
 import isColorName from './isColorName.mjs'
 import mkErr from './mkErr.mjs'
@@ -28,7 +29,6 @@ let TAG = 'w-guidechart'
 
 let NG = { ok: false }
 let ok = (v) => ({ ok: true, v })
-let toNum = (v) => (typeof v === 'number' ? v : Number(String(v).trim()))
 
 //種類判定本身拋錯(可撤銷之 Proxy、拋錯之 Symbol.toStringTag 等)一律視為不屬該種類, 不讓例外逸出
 let safe = (fn) => (v) => {
@@ -80,14 +80,16 @@ let kStr = mk('a non-empty string', (v) => (typeof v === 'string' && isestr(v) ?
 //  觀察回調亦先經此判定, 再交 wsemi getTrace
 let kFun = mk('a function', (v) => (isUsableFun(v) ? ok(v) : NG))
 let kBol = mk('a boolean', (v) => (typeof v === 'boolean' && isbol(v) ? ok(v) : NG))
-let kNum = (desc, o) => mk(desc, (v) => ((typeof v === 'number' || typeof v === 'string') && isenum(v, o) ? ok(toNum(v)) : NG))
-let kInt = (desc, o) => mk(desc, (v) => ((typeof v === 'number' || typeof v === 'string') && iseint(v, o) ? ok(toNum(v)) : NG))
+//N2 有效數字(wsemi chkValue): 收 number 與數字字串, v 為轉換後之 number(K4)
+let kNum = (desc, o) => mk(desc, (v) => chkValue(v, 'N2', 'value', o))
+let kInt = (desc, o) => kNum(desc, { ...o, int: true })
 let kEnum = (list) => mk(`one of ${list.map((s) => `'${s}'`).join(', ')}`, (v) => (typeof v === 'string' && list.includes(v) ? ok(v) : NG))
-//S4 路徑(conf.dirWork、conf.dirPng): 單一實作為 wsemi chkPath(非空字串、不含 NUL; 有效回空字串, 無效回 'invalid <名稱>: must …', 不含輸入值), 另限至多 4096 字元;
-//  無效時之訊息即 chkPath 之二分(must be a non-empty string／must not contain a NUL character)與本模組之長度上限(must be at most 4096 characters), 經 k.msg 取代通用之 `must be <desc>`
+//S4 路徑(conf.dirWork、conf.dirPng): 單一實作為 wsemi chkPath(有效回空字串, 無效回 'invalid <名稱>: must …', 不含輸入值), 另限至多 4096 字元;
+//  非空字串、不含 NUL; wellFormed、winName 另拒孤立代理字元, 以及 Windows 上其他程式無法開啟或刪除之資料夾名(任一段以點或空白結尾、保留裝置名)與無法建立之上層名稱,
+//  與建夾之 fsCreateFolder 為同一判定, 故於寫入任何東西之前即拒; 訊息即 chkPath 之各句與本模組之長度上限(must be at most 4096 characters), 經 k.msg 取代通用之 `must be <desc>`
 let PATH_MAX = 4096
 let pathMsg = (v, p) => {
-    let m = chkPath(v, p)
+    let m = chkPath(v, p, { wellFormed: true, winName: true })
     if (m !== '') {
         return m
     }
@@ -95,9 +97,8 @@ let pathMsg = (v, p) => {
 }
 let kPath = mk('a non-empty string without NUL, at most 4096 characters', (v) => (pathMsg(v, 'path') === '' ? ok(v) : NG))
 kPath.msg = pathMsg
-//S4 安全檔名: 英數開頭, 只含英數與 . _ -, 至多 100 字元, 不以 . 結尾, 非 Windows 保留名(含帶副檔名者), 不以 .layout 結尾(與排版結果檔 <名稱>.layout.json 相撞)
-let RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
-let kName = mk('a safe file name (letters, digits, . _ -; not reserved)', (v) => (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(v) && !v.endsWith('.') && !RESERVED.test(v) && !/\.layout$/i.test(v) ? ok(v) : NG))
+//S4 安全檔名: 英數開頭, 只含英數與 . _ -, 至多 100 字元, 不以 . 結尾且非 Windows 保留名(含帶副檔名者; wsemi isFileName), 不以 .layout 結尾(與排版結果檔 <名稱>.layout.json 相撞)
+let kName = mk('a safe file name (letters, digits, . _ -; not reserved)', (v) => (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(v) && isFileName(v, { platform: 'win32', win32Strict: true }) && !/\.layout$/i.test(v) ? ok(v) : NG))
 //寫入 svg 之文字只收 XML 1.0 容許且非控制字元之碼點: U+0020～U+007E、U+00A0～U+D7FF、U+E000～U+FFFD 與成對之代理字元(擴充平面);
 //  C0／C1 控制字元、U+FFFE／U+FFFF、孤立代理字元皆拒(否則成為 XML 不容許之字元參照, 原則 3 收嚴)
 let xmlText = (s) => {
@@ -117,8 +118,8 @@ let xmlText = (s) => {
 let kLabel = mk('a non-empty well-formed string without control characters', (v) => (typeof v === 'string' && isestr(v) && xmlText(v) ? ok(v) : NG))
 //顏色: #rgb、#rrggbb、CSS 色名(具名顏色清單與 transparent、currentcolor, 不分大小寫)
 let kColor = mk('a color #rgb, #rrggbb or a color name', (v) => (typeof v === 'string' && (/^(#[0-9A-Fa-f]{3}|#[0-9A-Fa-f]{6})$/.test(v) || isColorName(v)) ? ok(v) : NG))
-//字型: S1, 不含 " ' < > & ; \ 與控制字元, 至多 100 字元
-let kFont = mk('a font family name without quotes or markup characters', (v) => (typeof v === 'string' && isestr(v) && v.length <= 100 && v.trim() === v && !/["'<>&;\\]/.test(v) && xmlText(v) ? ok(v) : NG))
+//字型: S1, 不含 " ' < > & ; \ 與控制字元, 至多 100 字元, 頭尾不得為空白
+let kFont = mk('a font family name of at most 100 characters without quotes, markup characters or leading or trailing spaces', (v) => (typeof v === 'string' && isestr(v) && v.length <= 100 && v.trim() === v && !/["'<>&;\\]/.test(v) && xmlText(v) ? ok(v) : NG))
 let kNullOr = (k) => {
     let f = mk(`null or ${k.desc}`, (v) => (v === null ? ok(null) : k(v)))
     f.nullable = true
@@ -552,7 +553,7 @@ function parseConf(conf, opt) {
 }
 
 
-//find.arg 之快照與核對鍵: 只收原始值(含 NaN、±Infinity、-0、BigInt)、真陣列、一般物件、Date;
+//find.arg 之快照與核對鍵: 只收原始值(含 NaN、±Infinity、-0、BigInt)、真陣列、一般物件、Date(後三者含他 realm 者);
 //  只讀自有之資料屬性(存取器、循環參照、函數、Symbol、其他物件皆不收), 不呼叫使用端之方法; 核對鍵帶型別標記, 不同之值不相撞
 function snapArg(v) {
     let seen = []
@@ -608,7 +609,7 @@ function snapArg(v) {
             }
             r = { v: vs, k: `[${ks.join(',')}]` }
         }
-        else if (Object.getPrototypeOf(x) === Date.prototype) {
+        else if (isDate(x, { onlyCheckDateObject: true })) {
             let ms = Date.prototype.getTime.call(x)
             r = { v: new Date(ms), k: `D${ms}` }
         }
